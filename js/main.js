@@ -173,7 +173,9 @@
     Snd.play('finish');
     const order = [1, 0, 2].filter(i => rows[i]);
     $('podium').innerHTML = order.map(i => `<div class="pod p${i + 1}"><img alt="" src="${Pv.thumb(sanitizeProfile(rows[i].profile), rows[i].dmg | 0)}"><div class="nm">${esc(rows[i].profile.name)}</div><div class="blk">${i + 1}</div></div>`).join('');
-    $('table').innerHTML = rows.map((r, i) => `<li><span class="pl">${i + 1}.</span><span class="tn">${esc(r.profile.name)}</span><span class="tm">${r.time != null ? Game.fmt(r.time) : 'Bitiremedi'}</span></li>`).join('');
+    // yarışın en hızlı turu işaretlenir
+    let fast = 0; for (const r of rows) if (r.best > 0 && (!fast || r.best < fast)) fast = r.best;
+    $('table').innerHTML = rows.map((r, i) => `<li><span class="pl">${i + 1}.</span><span class="tn">${esc(r.profile.name)}</span><span class="tb${r.best > 0 && r.best === fast ? ' fast' : ''}">${r.best > 0 ? 'en iyi tur ' + Game.fmtLap(+r.best) : ''}</span><span class="tm">${r.time != null ? Game.fmt(r.time) : 'Bitiremedi'}</span></li>`).join('');
     const byId = id => rows.find(r => r.id === id);
     const aws = (Array.isArray(m.awards) ? m.awards : []).filter(a => AW[a.k] && byId(a.id));
     $('awards').innerHTML = aws.map((a, i) => {
@@ -241,20 +243,21 @@
   // Oyun kasıyorsa nedenini gösterir: kare hızı, çözünürlük, grafik kademesi ve tarayıcının kullandığı ekran kartı.
   {
     const el = document.createElement('div'); el.id = 'perf'; document.body.appendChild(el);
-    const gl = City.renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const raw = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    const raw = City.gpuName, software = City.softwareGpu;
     const gpu = raw.replace(/^ANGLE \((.*)\)$/, '$1').split(',').slice(0, 2).join(',').replace(/\(0x[0-9a-f]+\)/gi, '').trim().slice(0, 64);
-    const software = /swiftshader|basic render|llvmpipe|software/i.test(raw);
-    let on = /[?&]olcum=1/.test(location.search), t0 = performance.now(), last = t0, n = 0, acc = 0, worst = 0;
+    let on = /[?&]olcum=1/.test(location.search), t0 = performance.now(), last = t0, n = 0, acc = 0, worst = 0, seen = -1;
     const set = v => { on = v; el.classList.toggle('hidden', !on); };
     const loop = now => {
       requestAnimationFrame(loop);
+      if (Game.frames === seen) return;                       // yalnızca oyunun gerçekten çizdiği kareler sayılır
+      seen = Game.frames;
       const d = now - last; last = now;
       if (!on) return;
       n++; acc += d; worst = Math.max(worst, d);
       if (now - t0 < 500) return;
       const cv = City.renderer.domElement;
-      el.textContent = Math.round(1000 * n / acc) + ' kare/sn · en yavaş kare ' + Math.round(worst) + ' ms\n' + cv.width + '×' + cv.height + ' · grafik ' + GFX[City.quality] + ' · kademe ' + (5 - City.level) + '/5\n' + gpu + (software ? '\nEKRAN KARTI KULLANILMIYOR' : '');
+      const inf = City.renderer.info.render;
+      el.textContent = Math.round(1000 * n / acc) + ' kare/sn · en yavaş kare ' + Math.round(worst) + ' ms\n' + cv.width + '×' + cv.height + ' · grafik ' + GFX[City.quality] + ' · kademe ' + (5 - City.level) + '/5\n' + inf.calls + ' çizim · ' + Math.round(inf.triangles / 1000) + ' bin üçgen\n' + gpu + (software ? '\nEKRAN KARTI KULLANILMIYOR' : '');
       t0 = now; n = acc = worst = 0;
     };
     requestAnimationFrame(loop);
@@ -262,7 +265,6 @@
     addEventListener('keydown', e => { if (e.code === 'F3') { e.preventDefault(); set(!on); } });
     // tarayıcı ekran kartını kullanmıyorsa oyun çok kasar: en hızlı kademeye geç ve nedenini söyle
     if (software) {
-      if (City.quality === 'auto') City.setLevel(4);
       $('menuMsg').textContent = 'Tarayıcın ekran kartını kullanmıyor, oyun bu yüzden kasabilir. Chrome: Ayarlar > Sistem > "Kullanılabilir olduğunda grafik hızlandırmayı kullan" seçeneğini aç ve Chrome\'u yeniden başlat.';
     }
   }

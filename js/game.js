@@ -40,7 +40,7 @@ const Game = (() => {
     return {
       id, profile, car, x: TR.x[i] + nx * off, y: TR.y[i] + ny * off, a, vx: 0, vy: 0, w: 0, steer: 0, h: 0, vh: 0,
       pitch: 0, roll: 0, vis: 0, lean: 0, slip: 0, load: 0, gas: 0, brake: 0, edge: false, sliding: false,
-      prog: i - N, lastIdx: i, lapDone: -1, done: false, time: 0,
+      prog: i - N, lastIdx: i, lapDone: -1, done: false, time: 0, lapAt: 0, best: 0,
       slowT: 0, cool: 0, crashT: 0, invT: 0, dmg: 0, wallHits: 0, hitsTaken: 0,
       drift: 0, driftT: 0, driftQ: 0, driftTier: 0, driftCd: 0, driftOff: 0, boostT: 0, spinT: 0, draft: 0, draftT: 0, draftOn: false,
       gasAt: null, gasHeld: false, cdTouched: false, kickCd: 0,
@@ -371,6 +371,19 @@ const Game = (() => {
     const lapNow = Math.floor(k.prog / N);
     if (live && !k.done && lapNow > k.lapDone) {
       k.lapDone = lapNow;
+      // tur süresi: ilk tur start ışığından, sonrakiler çizgiden çizgiye ölçülür
+      let lapTxt = '';
+      if (k.lapDone >= 1) {
+        const lt = raceT - k.lapAt; k.lapAt = raceT;
+        if (!k.best || lt < k.best) k.best = lt;
+        Room.send({ t: 'lap', best: k.best });
+        lapTxt = fmtLap(lt);
+        if (!record || lt < record) {
+          const first = !record; record = lt;
+          try { localStorage.setItem(REC_KEY, lt.toFixed(3)); } catch (e) {}
+          if (!first) tag('REKOR! ' + lapTxt);
+        }
+      }
       if (k.lapDone >= laps) {
         k.done = true; k.time = raceT; finished.set(k.id, raceT);
         Snd.play('finish');
@@ -378,7 +391,7 @@ const Game = (() => {
         Room.send({ t: 'finish', time: raceT, wall: k.wallHits, taken: k.hitsTaken, dmg: k.dmg });
       } else if (k.lapDone >= 1) {
         Snd.play('lap');
-        banner(k.lapDone === laps - 1 ? 'Son tur!' : 'Tur ' + (k.lapDone + 1), 1300, true);
+        banner((k.lapDone === laps - 1 ? 'Son tur!' : 'Tur ' + (k.lapDone + 1)) + ' · ' + lapTxt, 1600, true);
       }
     }
   }
@@ -623,10 +636,18 @@ const Game = (() => {
     }
   }
   const fmt = t => { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); };
+  // tur süresi yüzde bir saniye hassasiyetle yazılır
+  const fmtLap = t => { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(2); };
+  // bu bilgisayardaki en iyi tur (pist değişirse eski rekor sayılmaz)
+  const REC_KEY = 'carst3d-rekor-' + TR.n + '-' + Math.round(TR.n * TR.step);
+  let record = 0, bestShown = -1;
+  try { record = +localStorage.getItem(REC_KEY) || 0; } catch (e) {}
   function hud() {
     if (!me) return;
     $('hLap').textContent = 'Tur ' + Math.min(laps, Math.max(1, me.lapDone + 1)) + '/' + laps;
     $('hTime').textContent = fmt(me.done ? me.time : raceT);
+    const bv = me.best || -record;                        // bu yarışta tur atılmadıysa eski rekor gösterilir
+    if (bv !== bestShown) { bestShown = bv; $('hBest').textContent = me.best ? 'En iyi tur ' + fmtLap(me.best) : record ? 'Rekorun ' + fmtLap(record) : ''; }
     $('hPos').textContent = me.rank + '.';
     $('hOf').textContent = '/' + (1 + remotes.size);
     $('hSpeed').textContent = Math.round(Math.hypot(me.vx, me.vy) * 0.18);
@@ -672,7 +693,17 @@ const Game = (() => {
 
   // ---------- Döngü ----------
   let last = performance.now();
-  function frame(now) { requestAnimationFrame(frame); tick(now); }
+  // 120-240 Hz ekranlarda her tazelemede çizmek bilgisayarı boşuna yorar: 60 kare/sn'nin altına düşmeyecek
+  // şekilde tazelemelerin bir kısmı atlanır (144 Hz -> 72, 120 -> 60, 240 -> 60).
+  let rafPrev = 0, rafN = 0, rafSum = 0, rafSkip = 1, rafI = 0, frames = 0;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const d = now - rafPrev; rafPrev = now;
+    if (d > 2 && d < 40 && rafN < 90) { rafSum += d; if (++rafN === 90) rafSkip = Math.max(1, Math.floor((1000 / (rafSum / 90) + 3) / 60)); }
+    if (++rafI % rafSkip) return;
+    frames++;
+    tick(now);
+  }
   function tick(now) {
     const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
     // kaza anı: kısa donma, ardından ağır çekim (sadece kendi kartım ve efektler)
@@ -749,5 +780,5 @@ const Game = (() => {
     b.addEventListener('contextmenu', e => e.preventDefault());
   });
 
-  return { get me() { return me; }, _dbg: { stepMe, crash, addDamage, keys, tick }, start, stop, onStates, onFire, onHit, onHorn, onFx, onFin, onLeft, fmt, get racing() { return mode === 'race'; } };
+  return { get me() { return me; }, _dbg: { stepMe, crash, addDamage, keys, tick }, start, stop, onStates, onFire, onHit, onHorn, onFx, onFin, onLeft, fmt, fmtLap, get frames() { return frames; }, get racing() { return mode === 'race'; } };
 })();

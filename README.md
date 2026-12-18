@@ -12,11 +12,14 @@ Anime tarzı gece şehrinde, internet üzerinden oynanan 3D kart yarışı. Kuru
 - **Yanlama ve turbo:** Virajda direksiyonu kırıp frene dokununca arka atılır ve kart yan yan kayar. Gaz açıkken geniş, gazı kesince dar döner. Yanlamayı duvara değmeden uzun tutup direksiyonu bırakınca turbo alırsın (mavi kıvılcım: turbo, pembe kıvılcım: süper turbo).
 - **Rüzgar gölgesi:** Birinin tam arkasında gidince hava seni çeker, hızlanıp yanından geçebilirsin.
 - **Kusursuz kalkış:** Işıklar yeşile dönmeden hemen önce gaza basan roket gibi kalkar; erkenden basılı tutan patinaj yapar.
+- **En hızlı tur:** Her tur bitince süresi ekrana yazılır; sol üstte en iyi turun, yarış sonunda herkesin en iyi turu görünür. Yıldızlı olan yarışın en hızlı turudur.
 - **Kazalar:** Parçalar çarpmanın geldiği yönden kopar, bariyerlerden seker, tekerler kendi başına yuvarlanıp gider; kopan parçalar bir süre yolda kalır ve üstünden geçen onları tekmeler. Sert çarpınca parçalar kopar. Çok sert çarparsan kart komple dağılır, sürücü direksiyonla yerde kayar, sonra parçalar geri toplanır. Hasarlı kart yavaşlamaz, sadece komik görünür.
 
 Pist yaklaşık 1,1 km, bir tur bir dakika kadar sürer: uzun düzlük sonunda firkete, hızlı S'ler, iki şikan, karusel ve yılan gibi kıvrılan iç bölüm. Menüden araç numaranı (0-99) ve plaka rengini seçebilirsin.
 
 Sağ üstteki **Grafik** düğmesi otomatikte durursa oyun takıldığını fark edince görüntüyü kendiliğinden sadeleştirir (parlamayı kapatır, çözünürlüğü düşürür); elle yüksek, hızlı ya da en hızlı da seçilebilir.
+
+Oyun kasıyorsa **F3**'e bas: sol altta kare hızı, çözünürlük ve tarayıcının kullandığı ekran kartı yazar. "EKRAN KARTI KULLANILMIYOR" yazıyorsa Chrome'da Ayarlar > Sistem > "Kullanılabilir olduğunda grafik hızlandırmayı kullan" seçeneğini açıp Chrome'u yeniden başlat.
 
 ## Kardeşlerle oynamak için internete koymak (GitHub Pages)
 

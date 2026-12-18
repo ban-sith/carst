@@ -77,6 +77,102 @@ function neonTex(text, color, w, h, vertical) {
   });
 }
 
+// ---------- Çizim yükünü azaltan yardımcılar ----------
+// Sabit parçaları tek geometride birleştirir: çizim çağrısı sayısı düşer.
+// Düz renkli malzemeler (cel boya, neon, mürekkep) rengi köşelere yazılarak ortak tek malzemede toplanır;
+// dokulu olanlar kendi malzemesiyle birleşir. userData.dyn işaretli (hareket eden ya da rengi değişen)
+// dalların altındakilere ve yarı saydam malzemelere dokunmaz.
+// cell verilirse parçalar bölgelere göre gruplanır, böylece kameranın görmediği bölge yine çizilmez.
+const VCMAT = {};
+function vcMat(sig) {
+  if (!VCMAT[sig]) VCMAT[sig] = sig === 'T' ? new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: GRAD, vertexColors: true })
+    : new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, side: +sig[1] });
+  return VCMAT[sig];
+}
+function matSig(m) {
+  if (m.map || m.transparent || m.opacity !== 1 || m.alphaTest || m.polygonOffset || !m.depthWrite || !m.depthTest || !m.fog || m.vertexColors || m.wireframe) return null;
+  if (m.isMeshToonMaterial) return m.gradientMap === GRAD && m.side === THREE.FrontSide && m.emissive.getHex() === 0 && !m.emissiveMap && !m.normalMap ? 'T' : null;
+  if (m.isMeshBasicMaterial) return !m.envMap && !m.lightMap && !m.aoMap ? 'B' + m.side : null;
+  return null;
+}
+function fuseMeshes(root, o) {
+  o = o || {};
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), groups = new Map(), cell = o.cell || 0, maxVerts = o.maxVerts || 1e9;
+  const skip = n => { for (let p = n; p && p !== root; p = p.parent) if (!p.visible || p.userData.dyn) return true; return false; };
+  const v = new THREE.Vector3(), nm = new THREE.Matrix3(), M = new THREE.Matrix4();
+  root.traverse(m => {
+    if (!m.isMesh || m.isInstancedMesh || m === root || m.userData.fused) return;
+    const mat = m.material, g = m.geometry;
+    if (Array.isArray(mat) || (mat.transparent && mat.blending !== THREE.AdditiveBlending)) return;
+    if (!g.attributes.position || !g.attributes.normal || (mat.map && !g.attributes.uv) || g.attributes.position.count > maxVerts) return;
+    if (m.children.some(c => !c.userData.ink) || skip(m)) return;
+    const sig = matSig(mat);
+    let key = (sig || mat.uuid) + '|' + m.renderOrder;
+    if (cell) { v.setFromMatrixPosition(m.matrixWorld); key += '|' + Math.floor(v.x / cell) + ',' + Math.floor(v.z / cell); }
+    let grp = groups.get(key); if (!grp) groups.set(key, grp = { sig, list: [] });
+    grp.list.push(m);
+  });
+  let made = 0;
+  for (const { sig, list } of groups.values()) {
+    // tek parça: dokunma (çizgisi ayrı gruba düşse de yerinde kalan anasına bağlı kalamaz, o yüzden çizgiler hep taşınır)
+    if (list.length < 2 && !list[0].userData.ink) continue;
+    let nv = 0, ni = 0;
+    for (const m of list) { const g = m.geometry; nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
+    const uvOn = !sig && !!list[0].material.map;
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = uvOn ? new Float32Array(nv * 2) : null, col = sig ? new Float32Array(nv * 3) : null;
+    const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    let vo = 0, io = 0;
+    for (const m of list) {
+      const g = m.geometry, P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, n = P.count, i0 = io, c = m.material.color;
+      M.multiplyMatrices(inv, m.matrixWorld); nm.getNormalMatrix(M);
+      for (let i = 0; i < n; i++) {
+        const k = (vo + i) * 3;
+        v.fromBufferAttribute(P, i).applyMatrix4(M); pos[k] = v.x; pos[k + 1] = v.y; pos[k + 2] = v.z;
+        v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); nor[k] = v.x; nor[k + 1] = v.y; nor[k + 2] = v.z;
+        if (col) { col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b; }
+        if (uv) { uv[(vo + i) * 2] = U.getX(i); uv[(vo + i) * 2 + 1] = U.getY(i); }
+      }
+      if (g.index) for (let i = 0; i < g.index.count; i++) idx[io++] = g.index.getX(i) + vo; else for (let i = 0; i < n; i++) idx[io++] = vo + i;
+      if (M.determinant() < 0) for (let i = i0; i + 2 < io; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }   // aynalanmış parça: yüz yönünü düzelt
+      vo += n;
+    }
+    const G = new THREE.BufferGeometry();
+    G.setAttribute('position', new THREE.BufferAttribute(pos, 3)); G.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    if (uv) G.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    if (col) G.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    G.setIndex(new THREE.BufferAttribute(idx, 1));
+    const mesh = new THREE.Mesh(G, sig ? vcMat(sig) : list[0].material);
+    mesh.renderOrder = list[0].renderOrder; mesh.userData.fused = true; if (list[0].userData.ink) mesh.userData.ink = true;
+    root.add(mesh); made++;
+    for (const m of list) if (m.parent) m.parent.remove(m);
+  }
+  return made;
+}
+// Çoğaltılmış süsleri (ağaç, fener, direk...) bölgelere ayırır: kameranın bakmadığı bölgeler hiç çizilmez.
+function chunkify(mesh, cell) {
+  const buckets = new Map(), m = new THREE.Matrix4(), p = new THREE.Vector3(), col = new THREE.Color(), parts = [];
+  mesh.updateMatrixWorld(true);
+  for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, m); p.setFromMatrixPosition(m).applyMatrix4(mesh.matrixWorld);
+    const key = Math.floor(p.x / cell) + ',' + Math.floor(p.z / cell);
+    let ids = buckets.get(key); if (!ids) buckets.set(key, ids = []);
+    ids.push(i);
+  }
+  if (buckets.size < 2) return [mesh];
+  for (const ids of buckets.values()) {
+    const part = new THREE.InstancedMesh(mesh.geometry, mesh.material, ids.length);
+    ids.forEach((id, j) => { mesh.getMatrixAt(id, m); part.setMatrixAt(j, m); if (mesh.instanceColor) { mesh.getColorAt(id, col); part.setColorAt(j, col); } });
+    part.position.copy(mesh.position); part.quaternion.copy(mesh.quaternion); part.scale.copy(mesh.scale);
+    part.renderOrder = mesh.renderOrder; Object.assign(part.userData, mesh.userData);
+    part.instanceMatrix.needsUpdate = true; if (part.instanceColor) part.instanceColor.needsUpdate = true;
+    part.computeBoundingSphere();
+    mesh.parent.add(part); parts.push(part);
+  }
+  mesh.parent.remove(mesh);
+  return parts;
+}
+
 const City = (() => {
   const canvas = document.getElementById('game');
   const IS_TOUCH = matchMedia('(pointer: coarse)').matches;
@@ -89,8 +185,17 @@ const City = (() => {
     // otomatikte her açılışta bir kademe yukarıdan dene: geçici bir yavaşlık kalıcı olmasın
     if (quality === 'auto') level = Math.max(level, Math.min(4, (+localStorage.getItem('carst3d-auto') || 0) - 1)); else level = LEVEL_OF[quality];
   } catch (e) {}
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  // kenar yumuşatma en baştan seçilir: en hızlı kademelerde kapalı açılır
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: level < 3, powerPreference: 'high-performance' });
+  // Tarayıcının kullandığı ekran kartı: yazılımla çiziyorsa ya da zayıf bir tümleşik kartsa baştan sade başla
+  const gpuName = (() => { try { const gl = renderer.getContext(), e = gl.getExtension('WEBGL_debug_renderer_info'); return String(e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (x) { return ''; } })();
+  const softwareGpu = /swiftshader|basic render|llvmpipe|software/i.test(gpuName);
+  if (quality === 'auto') {
+    if (softwareGpu) level = 4;
+    else if (/Intel.*(HD|UHD) Graphics|Mali|Adreno|PowerVR/i.test(gpuName)) level = Math.max(level, 2);
+  }
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.info.autoReset = false;
   renderer.toneMapping = THREE.NoToneMapping;
   const scene = new THREE.Scene();
   const FOG = 0x3a2a78;
@@ -148,7 +253,7 @@ const City = (() => {
       else { setLevel(nextDown()); return; }
     }
     if (level >= 4) return;
-    if (avg <= 24) { fBad = 0; return; }
+    if (avg <= 18.5) { fBad = 0; return; }                                       // hedef: en az 60 kare/sn
     if (++fBad < 2 && avg < 45) return;
     base = { level, avg }; setLevel(nextDown());
   }
@@ -156,9 +261,11 @@ const City = (() => {
     if (levelDirty && typeof Cars !== 'undefined' && typeof Fx !== 'undefined') {
       levelDirty = false;
       Cars.setLevel(level); Fx.setScale([1, 1, 0.8, 0.6, 0.45][level]);
-      if (typeof petals !== 'undefined') petals.visible = level < 4;
+      petals.visible = level < 4;
+      for (const p of lodParts) p.visible = level < p.userData.lodHide;
     }
     measure();
+    renderer.info.reset();                                   // sayaçlar kare başına tutulur (F3 göstergesi için)
     if (level <= 1 && composer) composer.render(); else renderer.render(scene, camera);
   }
 
@@ -354,7 +461,7 @@ const City = (() => {
     // yarış ışıkları (tak'ın arka yüzünde, sürücülere bakar)
     const off = new THREE.MeshBasicMaterial({ color: 0x24183a });
     for (let k = 0; k < 4; k++) {
-      const l = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10), off.clone()); l.position.set(-0.6, 6.2, (k - 1.5) * 1.2); g.add(l); startLights.push(l);
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10), off.clone()); l.position.set(-0.6, 6.2, (k - 1.5) * 1.2); l.userData.dyn = true; g.add(l); startLights.push(l);
     }
     const lb = ink(new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.1, 5.4), toon(0x15102e)), 0.04); lb.position.set(-0.42, 6.2, 0); g.add(lb);
     g.position.copy(P3(TR.x[26], TR.y[26])); g.rotation.y = -TR.ang[26];
@@ -536,6 +643,7 @@ const City = (() => {
         m4.compose(v4.set(wx, by * t.s, wz), q4, new THREE.Vector3(rr + 0.07, rr * 0.85 + 0.07, rr + 0.07)); inks.setMatrixAt(k * BL.length + j, m4);
       });
     });
+    inks.userData.lodHide = 3;                                // en hızlı kademelerde ağaçların mürekkep çizgisi çizilmez
     scene.add(trunks, inks, blobs, pools);
   }
   const PETALS = 240, petals = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.16, 0.11), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb3d6).multiplyScalar(1.15), side: THREE.DoubleSide }), PETALS);
@@ -547,7 +655,7 @@ const City = (() => {
   {
     const idxs = [];
     for (let i = 44; i < n - 30; i += 52) if (!fanIdx(i, 16)) idxs.push(i);
-    const K = 7, lan = new THREE.InstancedMesh(new THREE.SphereGeometry(0.34, 12, 8), neon(0xff6a3a, 1.9), idxs.length * K);
+    const K = 7, lan = new THREE.InstancedMesh(new THREE.SphereGeometry(0.34, 8, 6), neon(0xff6a3a, 1.9), idxs.length * K);
     const caps = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.16, 0.86, 8), toon(0x2a1838), idxs.length * K);
     const poleG = new THREE.CylinderGeometry(0.09, 0.11, 5.9, 6); poleG.translate(0, 2.95, 0);
     const poles = new THREE.InstancedMesh(poleG, toon(0x4a3a5c), idxs.length * 2), wire = [];
@@ -598,7 +706,9 @@ const City = (() => {
     const g = new THREE.Group(), R = f.R * S, hub = f.hub * S;
     const base = ink(new THREE.Mesh(new THREE.CylinderGeometry(hub, hub * 1.25, 1.0, 16), toon(0xffffff, { map: hazard })), 0.05); base.position.y = 0.5; g.add(base);
     const cap = new THREE.Mesh(new THREE.SphereGeometry(hub * 0.6, 12, 8), neon(0xff2030, 2.2)); cap.position.y = 1.05; g.add(cap);
+    cap.userData.dyn = true;                                  // yanıp söner
     const rotor = new THREE.Group(); rotor.position.y = 0.62; g.add(rotor);
+    rotor.userData.dyn = true;                                // döner: sahneyle birleşmez, kendi içinde birleşir
     const bladeG = new THREE.BoxGeometry(R - hub * 0.5, 0.09, 0.62); bladeG.translate((R + hub * 0.5) / 2, 0, 0);
     const edgeG = new THREE.BoxGeometry(R - hub, 0.11, 0.09); edgeG.translate((R + hub) / 2, 0, 0);
     const steel = toon(0xdfe6ff), hot = neon(0xff5a1a, 2.0);
@@ -615,6 +725,7 @@ const City = (() => {
     const ringM = new THREE.Mesh(new THREE.RingGeometry(R - 0.12, R + 0.06, 56).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2030).multiplyScalar(1.7), transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
     ringM.position.y = 0.05; g.add(ringM);
     const pool = groundGlow(0xff3030, R * 1.15, 0.22); pool.position.y = 0.06; g.add(pool);
+    fuseMeshes(rotor);
     g.position.copy(P3(f.x, f.y, 0)); scene.add(g);
     return { rotor, cap, ringM };
   });
@@ -649,7 +760,20 @@ const City = (() => {
     } else shoot.visible = false;
     sky.position.x = camera.position.x * 0.2 + CX * 0.8; sky.position.z = camera.position.z * 0.2 + CZ * 0.8;
   }
+  // ---------- Çizim yükünü azalt: sabit parçaları birleştir, çoğaltılmış süsleri bölgelere ayır ----------
+  const lodParts = [];
+  {
+    fuseMeshes(scene, { cell: 64, maxVerts: 5000 });           // büyük tek parçalar (yol, zemin) zaten tek çizim
+    const inst = [];
+    scene.traverse(o => { if (o.isInstancedMesh) inst.push(o); });
+    for (const o of inst) {
+      const g = o.geometry, tris = (g.index ? g.index.count : g.attributes.position.count) / 3 * o.count;
+      // yalnızca ağır olanlar bölünür: hafifleri bölmek çizim sayısını boşuna artırır
+      const parts = o.frustumCulled && tris >= 8000 ? chunkify(o, 70) : [o];
+      if (o.userData.lodHide) for (const p of parts) lodParts.push(p);
+    }
+  }
   resize();
   addEventListener('resize', resize);
-  return { renderer, scene, camera, update, render, resize, setQuality, setLevel, setStartLights, MODES, get quality() { return quality; }, get level() { return level; }, set onLevel(f) { onLevel = f; } };
+  return { renderer, scene, camera, update, render, resize, setQuality, setLevel, setStartLights, MODES, gpuName, softwareGpu, get quality() { return quality; }, get level() { return level; }, set onLevel(f) { onLevel = f; } };
 })();

@@ -259,6 +259,7 @@ const Room = {
         break;
       case 'horn': this.broadcast({ t: 'horn', id }); break;
       case 'fx': if (this.phase === 'race' && typeof d.k === 'string') this.broadcast({ t: 'fx', id, k: d.k.slice(0, 12), v: String(d.v || '').slice(0, 12) }); break;
+      case 'lap': { const b = +d.best; if (this.phase === 'race' && b > 3 && b < 3600) this.bests[id] = b; break; }
       case 'finish':
         if (this.phase === 'race' && !this.finishes[id]) {
           this.finishes[id] = { time: +d.time || 0, wall: d.wall | 0, taken: d.taken | 0, dmg: d.dmg | 0 };
@@ -273,7 +274,7 @@ const Room = {
   canStart() { return this.isHost && this.phase !== 'race' && this.players.every(p => p.ready || p.host); },
   startRace() {
     if (!this.canStart()) return;
-    this.phase = 'race'; this.states = {}; this.finishes = {}; this.hitsMade = {}; this.firstFin = 0;
+    this.phase = 'race'; this.states = {}; this.finishes = {}; this.bests = {}; this.hitsMade = {}; this.firstFin = 0;
     this.broadcast({ t: 'start', laps: this.laps, grid: this.players.map(p => ({ id: p.id, profile: p.profile })) });
   },
   hostTick(now) {
@@ -294,7 +295,7 @@ const Room = {
     this.phase = 'results';
     const rows = this.players.map(p => {
       const s = this.states[p.id] || [], f = this.finishes[p.id];
-      return { id: p.id, profile: p.profile, time: f ? f.time : null, prog: s[5] || 0, wall: f ? f.wall : (s[11] | 0), taken: f ? f.taken : (s[12] | 0), dmg: f ? f.dmg : (s[10] & 15), made: this.hitsMade[p.id] || 0 };
+      return { id: p.id, profile: p.profile, best: (this.bests || {})[p.id] || null, time: f ? f.time : null, prog: s[5] || 0, wall: f ? f.wall : (s[11] | 0), taken: f ? f.taken : (s[12] | 0), dmg: f ? f.dmg : (s[10] & 15), made: this.hitsMade[p.id] || 0 };
     });
     rows.sort((a, b) => (a.time != null && b.time != null) ? a.time - b.time : a.time != null ? -1 : b.time != null ? 1 : b.prog - a.prog);
     const top = key => { let best = null; for (const r of rows) if (r[key] > 0 && (!best || r[key] > best[key])) best = r; return best; };

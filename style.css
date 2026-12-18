@@ -104,6 +104,8 @@ input {
 .hud-l { position: absolute; left: 12px; top: 10px; background: rgba(10, 12, 35, .78); border: 2px solid rgba(0, 229, 255, .5); border-radius: 14px; padding: 4px 16px 6px; }
 #hLap { font-size: 26px; line-height: 1.15; }
 #hTime { font-size: 16px; color: var(--mute); font-variant-numeric: tabular-nums; }
+#hBest { font-size: 13px; color: #c58bff; font-variant-numeric: tabular-nums; }
+#hBest:empty { display: none; }
 #hRank { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); color: #fff; text-shadow: 0 0 10px var(--pink), 0 0 26px var(--pink); white-space: nowrap; }
 #hPos { font-size: 60px; line-height: 1; }
 #hOf { font-size: 26px; margin-left: 2px; }
@@ -161,7 +163,10 @@ body.racing.touch #help { display: none; }
 #table li { display: flex; gap: 12px; padding: 6px 4px; border-bottom: 2px solid #2b3270; font-weight: 700; }
 #table .pl { width: 2.2em; font-family: "Russo One", sans-serif; color: var(--pink); }
 #table .tn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#table .tm { font-variant-numeric: tabular-nums; color: var(--mute); }
+#table .tm { font-variant-numeric: tabular-nums; color: var(--mute); min-width: 4.2em; text-align: right; }
+#table .tb { font-variant-numeric: tabular-nums; color: var(--mute); font-size: .82em; align-self: center; white-space: nowrap; }
+#table .tb.fast { color: #c58bff; }
+#table .tb.fast::before { content: "★ "; }
 #awards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
 .aw { background: var(--card2); border-radius: 16px; padding: 10px 12px; opacity: 0; animation: rise .5s ease-out forwards; border: 2px solid rgba(0, 229, 255, .35); }
 .aw.gold { border-color: rgba(255, 225, 86, .7); }

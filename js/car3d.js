@@ -69,6 +69,7 @@ function numTex(nr, plate) {
 
 const Cars = (() => {
   const scene = City.scene;
+  const ROAD_Y = 0.4 * S;                                   // yol yüzeyinin yüksekliği (sahnedeki yol şeridiyle aynı)
   const M = {
     dark: toon(0x2a2748), metal: toon(0xa6acd6), tire: toon(0x1c1a34), seat: toon(0x3a3566), glove: toon(0x15102e),
     white: toon(0xf4f4ff), engine: toon(0x7d84b0), chrome: toon(0xdfe3ff), red: toon(0xff3d6a), visor: toon(0x15102e),
@@ -90,9 +91,9 @@ const Cars = (() => {
     const dpiv = new THREE.Group(); dpiv.position.set(-0.22, 0.55, 0); driver.position.set(0.22, -0.55, 0); dpiv.add(driver);
     root.add(tilt); tilt.add(kart, dpiv);
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: GLOW, color: 0x0b0820, transparent: true, opacity: 0.75, depthWrite: false }));
-    shadow.position.y = 0.045; root.add(shadow);
+    shadow.position.y = ROAD_Y + 0.006; shadow.material.polygonOffset = true; shadow.material.polygonOffsetFactor = -2; shadow.material.polygonOffsetUnits = -2; root.add(shadow);
     const under = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.6).rotateX(-Math.PI / 2), glowMat(p.color, 0.45));
-    under.position.y = 0.06; root.add(under);
+    under.position.y = ROAD_Y + 0.01; under.material.polygonOffset = true; under.material.polygonOffsetFactor = -3; under.material.polygonOffsetUnits = -3; root.add(under);
 
     const pieces = {};
     const add = (key, node) => { kart.add(node); pieces[key] = node; return node; };
@@ -156,6 +157,13 @@ const Cars = (() => {
     const slime = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 7), SLIME); slime.scale.set(1.2, 0.5, 1.15); slime.position.set(-0.3, 1.2, 0); slime.visible = false;
     const slime2 = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), SLIME); slime2.position.set(0.3, -0.4, 0.2); slime.add(slime2);
     driver.add(torso, legL, legR, footL, footR, armL, armR, swPivot, helmetPivot, slime);
+    // Çizim çağrılarını azalt: her parçanın içindeki kutular malzemeye göre tek geometride birleşir.
+    // Kol, bacak, direksiyon ve kask hareket ettiği için kendi başlarına kalır.
+    [armL, armR, legL, legR, swPivot, helmetPivot].forEach(m => { m.userData.dyn = true; });
+    for (const key in pieces) if (key[0] !== 'w') fuseMeshes(pieces[key]);
+    wheels.forEach(w => fuseMeshes(w.spin));
+    fuseMeshes(sw); fuseMeshes(driver);
+    // (renkler köşelere yazıldığı için her parça artık boya + çizgi olarak iki çizimdir)
 
     const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTex(p.name, p.color), depthTest: false, transparent: true }));
     label.scale.set(2.6, 0.65, 1); label.position.y = 2.0; label.renderOrder = 10; root.add(label);
@@ -353,8 +361,8 @@ const Cars = (() => {
           }
         }
       }
-      if (p.y <= d.rad) {
-        p.y = d.rad;
+      if (p.y <= d.rad + ROAD_Y) {
+        p.y = d.rad + ROAD_Y;
         if (d.vy < -2.5) {
           d.vy *= -d.rest; d.vx *= 0.8; d.vz *= 0.8; d.ax *= 0.7; d.az *= 0.7;
           if (d.vy > 3) Fx.sparks(p, 2);
@@ -443,7 +451,13 @@ const Cars = (() => {
       y += Math.sin(now / 23) * 0.004 * (0.4 + sp01);                       // motor titreşimi
       if (car.dmg > 3) rx += Math.sin(now / 45) * 0.02 * Math.min(1, car.dmg / 9) * sp01;
     }
-    car.tilt.position.y = y;
+    // Tekerlekler yolun üstünde dursun: kart yana ya da öne yatınca en alttaki lastiğin dış kenarı yola değecek kadar kalkar.
+    if (!car.exploded) {
+      const sx = Math.sin(rx), cz = Math.sin(rz) * Math.cos(rx);
+      const low = Math.min(0.82 * cz - 0.65 * sx, 0.82 * cz + 0.65 * sx, -0.62 * cz - 0.75 * sx, -0.62 * cz + 0.75 * sx);
+      if (low < 0) y -= low;
+    }
+    car.tilt.position.y = y + ROAD_Y;
     car.tilt.rotation.set(rx, 0, rz, 'YXZ');
     car.spin += o.speed * S * o.dt;
     car.wheels.forEach(w => {
