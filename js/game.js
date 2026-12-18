@@ -1,0 +1,710 @@
+'use strict';
+// Yarış: kart fiziği, kazalar ve dağılma, balçık, engeller, ağ ve kamera.
+const Game = (() => {
+  const $ = id => document.getElementById(id);
+  const { scene, camera } = City;
+  const mini = $('mini'), mctx = mini.getContext('2d');
+  const IS_TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+  const COOL = 2.0, MAXS = Phys.VMAX;
+  const TAUNTS = ['OHA!', 'Kör müsün?!', 'Ehliyet nerden?', 'Arkadan daldı!', 'Sigortan var mı?', 'Fren nerde?!'];
+  const ONO = ['GÜM!', 'ÇAT!', 'BAM!', 'DAN!', 'PAT!'];
+  const pick = a => a[(Math.random() * a.length) | 0];
+  const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+  const angd = (to, from) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+  let mode = 'attract', phase = 'none';
+  let me = null, laps = 3, raceT = 0, goAt = 0, cdLast = 4, attractT = 0, prevRank = 1;
+  const remotes = new Map(), finished = new Map();
+  let slimes = [], bubbles = [], seq = 0;
+  let lastSend = 0, lastHud = 0, bannerTimer = 0, helpTimer = 0, shake = 0, slowmo = 0, freeze = 0, linesOp = 0, lightsOff = true;
+  const keys = {}, tkeys = {};
+  let touchMode = false;
+  const camA = { a: 0 };
+
+  const DEMO = [
+    { name: 'Hurdacı', color: '#ff2e63', helmet: '#2b2e3b', pattern: 'alev', horn: 'dut' },
+    { name: 'Turbo', color: '#00e5ff', helmet: '#f2f2f2', pattern: 'simsek', horn: 'dut' },
+    { name: 'Gece', color: '#b14cff', helmet: '#ffe156', pattern: 'dama', horn: 'dut' },
+  ];
+  const demos = DEMO.map((p, i) => ({ p, car: Cars.make('demo' + i, p), pa: 0, steer: 0 }));
+  demos[0].car.setDamage(5);
+  demos[2].car.setDamage(2);
+
+  // ---------- Kart ----------
+  function makeKart(id, profile, slot, isMe) {
+    const N = TR.n, row = Math.floor(slot / 2), col = slot % 2;
+    const back = Math.round((60 + row * 75) / TR.step), i = (N - back) % N;
+    const a = TR.ang[i], [nx, ny] = TR.nrm(i), off = (col ? 1 : -1) * 42;
+    const car = Cars.make(id, profile);
+    car.label.visible = !isMe;
+    return {
+      id, profile, car, x: TR.x[i] + nx * off, y: TR.y[i] + ny * off, a, vx: 0, vy: 0, w: 0, steer: 0, h: 0, vh: 0,
+      pitch: 0, roll: 0, vis: 0, lean: 0, slip: 0, load: 0, gas: 0, brake: 0, edge: false, sliding: false,
+      prog: i - N, lastIdx: i, lapDone: -1, done: false, time: 0,
+      slowT: 0, fireT: 0, cool: 0, crashT: 0, invT: 0, onRamp: false, dmg: 0, wallHits: 0, hitsTaken: 0,
+      bumpCd: 0, wallCd: 0, rearCd: 0, skidT: 0, smokeT: 0, sparkT: 0, rumbleT: 0, rank: slot + 1, hornT: 0, flags: 0,
+    };
+  }
+  const v3 = (k, h) => new THREE.Vector3(k.x * S, (h == null ? k.h : h) * S, k.y * S);
+  const volAt = (x, y) => me ? Math.max(0.15, 1 - Math.hypot(x - me.x, y - me.y) / 1500) : 1;
+  const allKarts = () => { const a = []; if (me) a.push(me); for (const r of remotes.values()) a.push(r); return a; };
+  function ranking() {
+    return allKarts().sort((a, b) => {
+      const fa = finished.get(a.id), fb = finished.get(b.id);
+      if (fa != null && fb != null) return fa - fb;
+      if (fa != null) return -1;
+      if (fb != null) return 1;
+      return b.prog - a.prog;
+    });
+  }
+
+  // ---------- Başlat / durdur ----------
+  function clearRace() {
+    if (me) Cars.remove(me.car);
+    for (const r of remotes.values()) Cars.remove(r.car);
+    for (const s of slimes) scene.remove(s.m);
+    for (const b of bubbles) scene.remove(b.s);
+    remotes.clear(); finished.clear(); slimes = []; bubbles = []; me = null;
+  }
+  function start(o) {
+    clearRace();
+    laps = o.laps || 3;
+    o.grid.forEach((g, i) => {
+      const k = makeKart(g.id, g.profile, i, g.id === o.myId);
+      if (g.id === o.myId) me = k;
+      else { k.tx = k.x; k.ty = k.y; k.ta = k.a; k.ts = 0; k.recv = 0; remotes.set(g.id, k); }
+    });
+    if (!me) me = makeKart(o.myId, DEMO[0], o.grid.length, true);
+    demos.forEach(d => { d.car.root.visible = false; });
+    mode = 'race'; phase = 'countdown';
+    goAt = performance.now() + 3200; raceT = -3.2; cdLast = 4; prevRank = me.rank; camA.a = me.a;
+    shake = slowmo = freeze = 0;
+    for (const k in keys) keys[k] = false;
+    for (const k in tkeys) tkeys[k] = false;
+    touchMode = IS_TOUCH;
+    $('hud').classList.remove('hidden');
+    $('touch').classList.toggle('hidden', !IS_TOUCH);
+    document.body.classList.add('racing');
+    document.body.classList.toggle('touch', IS_TOUCH);
+    $('help').classList.remove('off');
+    clearTimeout(helpTimer); helpTimer = setTimeout(() => $('help').classList.add('off'), 9000);
+    City.setStartLights(0); lightsOff = true;
+    Fx.clear();
+    banner('');
+  }
+  function stop() {
+    clearRace();
+    mode = 'attract'; phase = 'none';
+    demos.forEach(d => { d.car.root.visible = true; });
+    $('hud').classList.add('hidden'); $('touch').classList.add('hidden');
+    document.body.classList.remove('racing', 'touch');
+    $('slime').classList.remove('on'); $('impact').classList.remove('on'); $('ono').classList.remove('on'); $('game').classList.remove('impact');
+    $('lines').style.opacity = 0; linesOp = 0;
+    Snd.engine(false, 0, 0); Snd.squeal(0);
+    City.setStartLights(0);
+    banner('');
+  }
+  function banner(text, ms, small) {
+    const el = $('banner');
+    el.textContent = text;
+    el.classList.toggle('small', !!small);
+    el.classList.remove('pop'); void el.offsetWidth; if (text) el.classList.add('pop');
+    clearTimeout(bannerTimer);
+    if (text) bannerTimer = setTimeout(() => { el.textContent = ''; }, ms || 1300);
+  }
+  function tag(text) {
+    const el = $('tag'); el.textContent = text;
+    el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+  }
+  // manga tarzı çarpma karesi ve dev ses yazısı
+  function impact(text) {
+    const el = $('impact'); el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+    const g = $('game'); g.classList.add('impact'); setTimeout(() => g.classList.remove('impact'), 70);
+    const o = $('ono'); o.textContent = text; o.classList.remove('on'); void o.offsetWidth; o.classList.add('on');
+  }
+
+  // ---------- Hasar ve kaza ----------
+  function addDamage(k, n, quiet) {
+    const vel = new THREE.Vector3(k.vx * S, 0, k.vy * S);
+    for (let i = 0; i < n; i++) {
+      if (k.dmg >= Cars.MAXDMG) break;
+      k.dmg++;
+      k.car.setDamage(k.dmg).forEach(m => Cars.detach(m, vel));
+    }
+    if (quiet) return;
+    Fx.sparks(v3(k, 15), 14);
+    Snd.play('crunch', volAt(k.x, k.y));
+  }
+  // Sert kaza: kart komple dağılır, sürücü direksiyon elinde yerde kayar, sonra parçalar geri toplanır.
+  function crash(k, o) {
+    if (k.crashT > 0 || k.invT > 0) return;
+    o = o || {};
+    addDamage(k, 1, true);
+    k.crashT = 1.6;
+    if (o.push) { k.vx += o.push[0]; k.vy += o.push[1]; } else { k.vx *= 0.62; k.vy *= 0.62; }
+    k.vh = o.up || (230 + Math.random() * 120); k.h = Math.max(k.h, 1);
+    k.w = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 5);
+    k.pitch = k.roll = 0; k.slip = 0; k.lean = 0;
+    Cars.explode(k.car, new THREE.Vector3(k.vx * S, 0, k.vy * S));
+    Fx.boom(v3(k, 15));
+    Snd.play('crash');
+    if (k === me) { shake = 1; slowmo = 0.5; freeze = 0.07; impact(o.word || pick(ONO)); }
+  }
+  function recover(k) {
+    const sp = Math.hypot(k.vx, k.vy);
+    k.crashT = 0; k.invT = 1.5; k.w = 0; k.steer = 0; k.pitch = k.roll = 0;
+    k.vx = Math.cos(k.a) * sp; k.vy = Math.sin(k.a) * sp;
+    Cars.reassemble(k.car);
+    Snd.play('whoosh', 0.5);
+  }
+  function stepCrash(k, dt, live) {
+    k.crashT -= dt;
+    const f = Math.exp(-1.0 * dt); k.vx *= f; k.vy *= f;
+    k.x += k.vx * dt; k.y += k.vy * dt;
+    if (k.crashT > 0.45) { k.a += k.w * dt; k.w *= Math.exp(-1.0 * dt); }
+    else { const nr = TR.nearest(k.x, k.y); k.a += angd(TR.ang[nr.i], k.a) * Math.min(1, dt * 10); }
+    k.vh -= 1500 * dt; k.h += k.vh * dt;
+    if (k.h < 0) { k.h = 0; if (k.vh < -120) { k.vh = -k.vh * 0.42; Snd.play('thud', 0.6); Fx.sparks(v3(k, 3), 8); } else k.vh = 0; }
+    k.sparkT -= dt;
+    if (k.h < 3 && k.sparkT <= 0 && Math.hypot(k.vx, k.vy) > 50) { k.sparkT = 0.04; Fx.emit('spark', v3(k, 3), 2, { speed: 3, up: 1, g: 14, size: 0.3, grow: -0.5, life: 0.35 }); }
+    wall(k, false);
+    if (k.crashT <= 0) recover(k);
+    progress(k, live);
+  }
+
+  // ---------- Kendi kartım ----------
+  const hyd = World.hydrant;
+  function stepMe(dt) {
+    const k = me; if (!k) return;
+    const live = phase === 'race', T = Math.max(0, raceT);
+    k.cool = Math.max(0, k.cool - dt); k.slowT = Math.max(0, k.slowT - dt); k.fireT = Math.max(0, k.fireT - dt);
+    k.invT = Math.max(0, k.invT - dt); k.bumpCd -= dt; k.wallCd -= dt; k.rearCd -= dt; k.hornT -= dt;
+    if (k.crashT > 0) { stepCrash(k, dt, live); return; }
+
+    const brakeKey = (keys.down || tkeys.down) ? 1 : 0, gasKey = (keys.up || (touchMode && !brakeKey)) ? 1 : 0;
+    const steerKey = ((keys.right || tkeys.right) ? 1 : 0) - ((keys.left || tkeys.left) ? 1 : 0);
+    const drive = live && !k.done;
+    const gas = drive ? gasKey : 0, brake = drive ? brakeKey : 0, fire = drive && !!(keys.fire || tkeys.fire);
+    k.gas = phase === 'countdown' ? gasKey : gas; k.brake = brake;
+    const n = 1 + remotes.size, comeback = n > 1 ? 1 + 0.08 * (k.rank - 1) / (n - 1) : 1;
+    const vmax = MAXS * comeback * (k.slowT > 0 ? 0.6 : 1) * (k.fireT > 0 ? 1.1 : 1);
+    const air = k.h > 0.5 && !k.onRamp;
+    const wet = World.hydOn(T) && near(k, hyd.jx, hyd.jy, hyd.r * 1.5);
+    if (!live && !k.done) {
+      // start ışıklarını beklerken: sadece direksiyon oynar
+      k.vx = k.vy = k.w = 0;
+      k.steer += clamp(steerKey - k.steer, -6 * dt, 6 * dt); k.vis = k.steer; k.slip = 0; k.lean = 0;
+    } else if (air) {
+      Phys.air(k, dt); k.slip = 0; k.lean *= Math.exp(-6 * dt);
+    } else {
+      const out = Phys.step(k, { gas, brake: brake || (k.done && Math.hypot(k.vx, k.vy) > 25 ? 1 : 0), steer: steerKey, drag: k.slowT > 0 ? 0.5 : 0 }, dt,
+        { grip: (wet ? 0.5 : 1) * (k.edge ? 0.94 : 1), vmax });
+      k.slip = out.slipR; k.lean += (out.latG - k.lean) * Math.min(1, dt * 10); k.vis = clamp(out.delta / 0.5, -1, 1);
+    }
+    const c = Math.cos(k.a), s = Math.sin(k.a), fwd = k.vx * c + k.vy * s;
+
+    // dikey: rampa, uçuş, iniş
+    const nr0 = TR.nearest(k.x, k.y);
+    k.edge = nr0.d > 66;
+    const gh = World.rampH(k.x, k.y, nr0);
+    if (gh >= 0 && k.h <= gh + 2) {
+      k.h = gh; k.vh = 0; k.onRamp = true; k.pitch = 0.34;
+    } else {
+      if (k.onRamp) {
+        k.onRamp = false;
+        if (fwd > 120) { k.vh = fwd * 0.9; Snd.play('whoosh', 0.7); if (fwd > 330) tag('UÇUŞ!'); }
+      }
+      if (k.h > 0 || k.vh > 0) {
+        k.vh -= 1500 * dt; k.h += k.vh * dt;
+        k.pitch = clamp(k.vh / 1400, -0.35, 0.35);
+        if (k.h <= 0) {
+          const hard = k.vh < -620;
+          k.h = 0; k.vh = 0; k.pitch = 0; k.roll = 0;
+          Snd.play('land'); Fx.sparks(v3(k, 3), 14); shake = Math.max(shake, 0.4);
+          if (hard && live) { addDamage(k, 1); Fx.ono(v3(k, 50), 'ÇAT!'); }
+        }
+      } else { k.pitch *= Math.exp(-10 * dt); k.roll *= Math.exp(-10 * dt); }
+    }
+
+    if (live) {
+      // yangın musluğu: havaya fırlatır
+      if (k.h <= 0 && World.hydOn(T) && near(k, hyd.jx, hyd.jy, hyd.r)) {
+        k.vh = 520; k.h = 1;
+        k.vx += (Math.random() - 0.5) * 160; k.vy += (Math.random() - 0.5) * 160; k.w += (Math.random() - 0.5) * 5;
+        Snd.play('splash'); Fx.emit('water', v3(k, 10), 20, { speed: 5, up: 2, size: 0.7, life: 0.9, g: 12 });
+      }
+      // variller
+      for (const b of World.barrels) {
+        const dx = k.x - b.x, dy = k.y - b.y, d = Math.hypot(dx, dy), R = b.r + 16;
+        if (d < R && d > 0.01 && k.h < 30) {
+          const nx = dx / d, ny = dy / d; k.x = b.x + nx * R; k.y = b.y + ny * R;
+          const vn = k.vx * nx + k.vy * ny;
+          if (vn < 0) { k.vx -= nx * vn * 1.4; k.vy -= ny * vn * 1.4; }
+          if (-vn > 340) { crash(k); break; }
+          if (k.wallCd <= 0) {
+            k.wallCd = 0.6; k.fireT = 3.5;
+            if (-vn > 170) addDamage(k, 1);
+            Snd.play('fire'); tag('LASTİKLER YANIYOR!');
+            Fx.emit('fire', P3(b.x, b.y, 30), 14, { speed: 3, up: 2, size: 1, life: 0.7 });
+          }
+        }
+      }
+      if (World.hitCones(k)) { Snd.play('thud', 0.5); Fx.sparks(v3(k, 10), 5); }
+      // kamyon: en büyük kaza
+      if (k.h < 60 && k.crashT <= 0) {
+        const tr = World.truckHit(T, k.x, k.y, 16);
+        if (tr) crash(k, { push: [tr.dx * tr.speed * 2.4, tr.dy * tr.speed * 2.4], up: 520, word: 'KAMYON!' });
+      }
+      if (k.crashT <= 0) solidBox(k, World.police.x, World.police.y, World.police.a, World.police.len / 2, World.police.wid / 2);
+    }
+    if (k.crashT <= 0) wall(k, live);
+
+    // diğer kartlarla çarpışma
+    if (!k.done && k.invT <= 0 && k.crashT <= 0) for (const r of remotes.values()) {
+      if (r.flags & (2 | 4 | 64)) continue;
+      if (Math.abs(r.h - k.h) > 30) continue;
+      const dx = k.x - r.x, dy = k.y - r.y, d2 = dx * dx + dy * dy;
+      if (d2 < 34 * 34 && d2 > 0.01) {
+        const dd = Math.sqrt(d2), nx = dx / dd, ny = dy / dd, ov = 34 - dd;
+        k.x += nx * ov * 0.6; k.y += ny * ov * 0.6;
+        const rel = (k.vx - r.vx) * nx + (k.vy - r.vy) * ny;
+        if (rel < 0) { k.vx -= nx * rel * 1.1; k.vy -= ny * rel * 1.1; }
+        k.vx += nx * 30; k.vy += ny * 30;
+        if (k.bumpCd <= 0) {
+          k.bumpCd = 0.5;
+          const cp = P3((k.x + r.x) / 2, (k.y + r.y) / 2, 12);
+          Fx.sparks(cp, 10);
+          // arkadan daldım mı?
+          const fx = Math.cos(k.a), fy = Math.sin(k.a);
+          if (k.rearCd <= 0 && (-dx * fx - dy * fy) / dd > 0.7 && fx * Math.cos(r.a) + fy * Math.sin(r.a) > 0.5 && -rel > 90) {
+            k.rearCd = 2.5;
+            Room.send({ t: 'fx', k: 'rear', v: r.id + '|' + ((Math.random() * TAUNTS.length) | 0) });
+          }
+          if (-rel > 330) { crash(k); break; }
+          if (-rel > 180) { addDamage(k, 1); cp.y += 2; Fx.ono(cp, 'ÇAT!'); shake = Math.max(shake, 0.5); } else Snd.play('thud', 0.6);
+        }
+      }
+    }
+
+    progress(k, live);
+
+    // balçık at
+    if (fire && k.cool <= 0 && k.crashT <= 0) {
+      k.cool = COOL;
+      const sp = Math.max(0, fwd) + 650;
+      const b = { id: k.id + ':' + (seq++), owner: k.id, x: k.x + c * 30, y: k.y + s * 30, vx: c * sp, vy: s * sp };
+      addSlime(b);
+      Room.send({ t: 'fire', b: { id: b.id, x: Math.round(b.x), y: Math.round(b.y), vx: Math.round(b.vx), vy: Math.round(b.vy) } });
+      Snd.play('slimeFire');
+    }
+
+    k.rank = ranking().indexOf(k) + 1;
+    if (live && k.rank < prevRank && T > 2) tag('GEÇTİN!');
+    prevRank = k.rank;
+  }
+  const near = (k, x, y, r) => (k.x - x) ** 2 + (k.y - y) ** 2 < r * r;
+  function solidBox(k, bx, by, ba, hl, hw) {
+    const c = Math.cos(ba), s = Math.sin(ba), rx = k.x - bx, ry = k.y - by;
+    const lx = rx * c + ry * s, ly = -rx * s + ry * c, R = 16;
+    if (Math.abs(lx) < hl + R && Math.abs(ly) < hw + R && k.h < 40) {
+      const px = hl + R - Math.abs(lx), py = hw + R - Math.abs(ly);
+      let nx, ny;
+      if (px < py) { nx = Math.sign(lx) * c; ny = Math.sign(lx) * s; k.x += nx * px; k.y += ny * px; }
+      else { nx = -Math.sign(ly) * s; ny = Math.sign(ly) * c; k.x += nx * py; k.y += ny * py; }
+      const vn = k.vx * nx + k.vy * ny;
+      if (vn < 0) {
+        k.vx -= nx * vn * 1.4; k.vy -= ny * vn * 1.4;
+        if (-vn > 320 && k.invT <= 0) { k.wallHits++; Snd.play('alarm', 0.7); crash(k); return; }
+        if (k.wallCd <= 0 && -vn > 130) { k.wallCd = 0.6; k.wallHits++; addDamage(k, 1); Fx.ono(v3(k, 50), 'ÇAT!'); Snd.play('alarm', 0.7); shake = Math.max(shake, 0.5); }
+      }
+    }
+  }
+  function wall(k, live) {
+    const nr = TR.nearest(k.x, k.y), lim = HW - 16;
+    if (nr.d <= lim) return;
+    const nx = (k.x - nr.x) / nr.d, ny = (k.y - nr.y) / nr.d;
+    k.x = nr.x + nx * lim; k.y = nr.y + ny * lim;
+    const vn = k.vx * nx + k.vy * ny;
+    if (vn <= 0) return;
+    const tan = -k.vx * ny + k.vy * nx;
+    k.vx -= nx * vn * 1.35; k.vy -= ny * vn * 1.35;
+    if (!live || k.crashT > 0) return;
+    const cp = P3(k.x + nx * 18, k.y + ny * 18, 12);
+    if (vn > 300 && k.invT <= 0) { k.wallHits++; crash(k); return; }
+    if (vn > 90 && k.wallCd <= 0) {
+      k.wallCd = 0.5; k.wallHits++;
+      // lastik bariyer kartı yola doğru çevirir
+      const sg = tan >= 0 ? 1 : -1, ta = Math.atan2(sg * nx - ny * 0.25, -sg * ny - nx * 0.25);
+      k.a += angd(ta, k.a) * 0.45; k.w *= 0.3;
+      if (vn > 170) { addDamage(k, 1); cp.y += 2; Fx.ono(cp, 'ÇAT!'); } else Snd.play('thud', 0.7);
+      Fx.sparks(cp, 12); shake = Math.max(shake, Math.min(0.7, vn / 450));
+    } else if (Math.abs(tan) > 160) {
+      // sürtünerek gitmek yavaşlatır
+      const fr = Math.exp(-2.2 * (1 / 60)); k.vx *= fr; k.vy *= fr;
+      Fx.sparks(cp, 1);
+      k.scr = (k.scr || 0) - 1;
+      if (k.scr <= 0) { k.scr = 7; Snd.play('scrape', 0.6); }
+    }
+  }
+  function progress(k, live) {
+    const nr = TR.nearest(k.x, k.y), N = TR.n, idx = nr.i + nr.t;
+    k.prog += wrapIdx(idx - k.lastIdx); k.lastIdx = idx;
+    const lapNow = Math.floor(k.prog / N);
+    if (live && !k.done && lapNow > k.lapDone) {
+      k.lapDone = lapNow;
+      if (k.lapDone >= laps) {
+        k.done = true; k.time = raceT; finished.set(k.id, raceT);
+        Snd.play('finish');
+        banner((ranking().indexOf(k) + 1) + '. oldun!', 2500);
+        Room.send({ t: 'finish', time: raceT, wall: k.wallHits, taken: k.hitsTaken, dmg: k.dmg });
+      } else if (k.lapDone >= 1) {
+        Snd.play('lap');
+        banner(k.lapDone === laps - 1 ? 'Son tur!' : 'Tur ' + (k.lapDone + 1), 1300, true);
+      }
+    }
+  }
+
+  // ---------- Efektler (her kart için) ----------
+  function kartFx(k, dt, isMe) {
+    const sp = Math.hypot(k.vx, k.vy), crashing = isMe ? k.crashT > 0 : !!(k.flags & 4);
+    if (isMe) k.sliding = !crashing && k.h <= 1 && ((k.slip > 1.1 && sp > 110) || (k.brake && sp > 230));
+    const sliding = isMe ? k.sliding : !!(k.flags & 8) && k.h <= 1;
+    const c = Math.cos(k.a), s = Math.sin(k.a);
+    if (sliding) {
+      k.skidT -= dt;
+      if (k.skidT <= 0) {
+        k.skidT = 0.02; k.puff = !k.puff;
+        const yaw = -Math.atan2(k.vy, k.vx);
+        for (const sd of [-1, 1]) {
+          const wx = k.x - c * 12.4 - s * sd * 12, wy = k.y - s * 12.4 + c * sd * 12;
+          Skids.add(wx * S, wy * S, yaw);
+          if (k.puff && sd === (k.puffSide = -(k.puffSide || 1))) Fx.emit('tire', P3(wx, wy, 4), 1, { speed: 0.8, up: 0.5, size: 0.55, grow: 2.2, life: 0.55 });
+        }
+      }
+    }
+    k.smokeT -= dt;
+    if (k.dmg >= 5 && k.smokeT <= 0 && !crashing) {
+      k.smokeT = k.dmg >= 9 ? 0.07 : 0.16;
+      Fx.emit('smoke', P3(k.x - c * 8 + s * 7, k.y - s * 8 - c * 7, k.h + 14), 1, { speed: 0.6, up: 1.8, size: 0.5, grow: 2.2, life: 0.9 });
+      if (k.dmg >= 9) Fx.emit('fire', P3(k.x - c * 8 + s * 7, k.y - s * 8 - c * 7, k.h + 12), 1, { speed: 0.5, up: 1.4, size: 0.5, life: 0.35 });
+    }
+  }
+
+  // ---------- Diğer oyuncular ----------
+  function stepRemotes(dt) {
+    const now = performance.now();
+    for (const r of remotes.values()) {
+      r.hornT -= dt;
+      if (!r.recv) continue;
+      const age = Math.min(0.25, (now - r.recv) / 1000);
+      const px = r.tx + r.vx * age, py = r.ty + r.vy * age, dx = px - r.x, dy = py - r.y;
+      const f = Math.min(1, dt * 12);
+      if (dx * dx + dy * dy > 300 * 300) { r.x = px; r.y = py; } else { r.x += dx * f; r.y += dy * f; }
+      r.a += angd(r.ta, r.a) * f; r.pitch += angd(r.tp, r.pitch) * f; r.roll += angd(r.tr, r.roll) * f;
+      r.steer += (r.ts - r.steer) * f; r.h += (r.th - r.h) * f;
+      kartFx(r, dt, false);
+    }
+  }
+
+  // ---------- Balçık ----------
+  const slimeG = new THREE.SphereGeometry(0.42, 12, 8);
+  const slimeM = toon(0x7dff3a, { emissive: 0x2f9a00 });
+  function addSlime(b) {
+    const m = ink(new THREE.Mesh(slimeG, slimeM), 0.05);
+    const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0x7dff3a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.8 }));
+    gl.scale.set(2.2, 2.2, 1); m.add(gl);
+    scene.add(m);
+    slimes.push(Object.assign(b, { m, age: 0 }));
+  }
+  function pop(b) {
+    if (b.dead) return;
+    b.dead = true; scene.remove(b.m);
+    const p = P3(b.x, b.y, b.z || 15);
+    Fx.emit('slime', p, 18, { speed: 4, up: 1.5, g: 14, size: 0.45, grow: 0.3, life: 0.7 });
+    Snd.play('splat', volAt(b.x, b.y));
+  }
+  function stepSlimes(dt) {
+    for (const b of slimes) {
+      if (b.dead) continue;
+      b.age += dt; b.x += b.vx * dt; b.y += b.vy * dt;
+      b.z = 20 + Math.sin(Math.min(1, b.age / 1.1) * Math.PI) * 26;
+      b.m.position.copy(P3(b.x, b.y, b.z));
+      const sq = 1 + Math.sin(b.age * 25) * 0.15; b.m.scale.set(sq, 1 / sq, sq);
+      if (b.age > 1.1 || TR.nearest(b.x, b.y).d > HW + 25) { pop(b); continue; }
+      if (me && phase === 'race' && b.owner !== me.id && !me.done && me.crashT <= 0 && (b.x - me.x) ** 2 + (b.y - me.y) ** 2 < 30 * 30 && Math.abs(me.h - b.z) < 50) {
+        pop(b);
+        me.slowT = 2.2; me.hitsTaken++;
+        Room.send({ t: 'hit', by: b.owner, bid: b.id });
+        const w = $('slime'); w.classList.remove('on'); void w.offsetWidth; w.classList.add('on');
+        clearTimeout(stepSlimes.t); stepSlimes.t = setTimeout(() => w.classList.remove('on'), 2300);
+        banner('BALÇIKLANDIN!', 1100, true);
+        continue;
+      }
+      for (const r of remotes.values()) if (r.id !== b.owner && !(r.flags & 6) && (b.x - r.x) ** 2 + (b.y - r.y) ** 2 < 30 * 30) { pop(b); break; }
+    }
+    slimes = slimes.filter(b => !b.dead);
+  }
+
+  // ---------- Laf balonları ----------
+  function bubble(k, text) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: canvasTex(512, 128, (c, w, h) => {
+        c.font = '800 60px "Russo One", "Arial Black", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        const tw = Math.min(w - 10, c.measureText(text).width + 50);
+        c.fillStyle = '#fff'; c.strokeStyle = '#0b0820'; c.lineWidth = 8; c.lineJoin = 'round';
+        c.beginPath(); c.roundRect((w - tw) / 2, 10, tw, h - 34, 26); c.fill(); c.stroke();
+        c.beginPath(); c.moveTo(w / 2 - 14, h - 26); c.lineTo(w / 2, h - 4); c.lineTo(w / 2 + 14, h - 26); c.fill(); c.stroke();
+        c.fillRect(w / 2 - 12, h - 34, 24, 10);
+        c.fillStyle = '#0b0820'; c.fillText(text, w / 2, h / 2 - 8);
+      }), depthTest: false, transparent: true,
+    }));
+    s.scale.set(5, 1.25, 1); s.renderOrder = 11; scene.add(s);
+    bubbles.push({ s, k, t: 0 });
+  }
+  function stepBubbles(dt) {
+    for (const b of bubbles) {
+      b.t += dt;
+      b.s.position.copy(v3(b.k, b.k.h + 70 + b.t * 20));
+      const p = Math.min(1, b.t * 6); b.s.scale.set(5 * p, 1.25 * p, 1);
+      b.s.material.opacity = b.t > 1.6 ? Math.max(0, 1 - (b.t - 1.6) * 3) : 1;
+    }
+    bubbles = bubbles.filter(b => { if (b.t > 2) { scene.remove(b.s); return false; } return true; });
+  }
+
+  // ---------- Ağdan gelenler ----------
+  function onStates(m) {
+    const p = m.p || {}, now = performance.now();
+    for (const id in p) {
+      if (me && id === me.id) continue;
+      const r = remotes.get(id), s = p[id];
+      if (!r || !Array.isArray(s)) continue;
+      r.tx = +s[0] || 0; r.ty = +s[1] || 0; r.ta = +s[2] || 0; r.vx = +s[3] || 0; r.vy = +s[4] || 0;
+      r.prog = +s[5] || 0; r.th = +s[6] || 0; r.tp = +s[7] || 0; r.tr = +s[8] || 0;
+      const fl = s[9] | 0, dmg = Math.min(Cars.MAXDMG, s[10] | 0), vel = new THREE.Vector3(r.vx * S, 0, r.vy * S);
+      if (!r.recv) { r.x = r.tx; r.y = r.ty; r.a = r.ta; r.pitch = r.tp; r.roll = r.tr; r.h = r.th; }
+      if (dmg > r.dmg) {
+        r.dmg = dmg;
+        r.car.setDamage(dmg).forEach(mm => Cars.detach(mm, vel));
+        Fx.sparks(v3(r, 15), 10);
+        if (!(fl & 4)) Snd.play('crunch', volAt(r.x, r.y) * 0.8);
+      }
+      if ((fl & 4) && !(r.flags & 4)) { Cars.explode(r.car, vel); Fx.boom(v3(r, 15)); Fx.ono(v3(r, 70), pick(ONO)); Snd.play('crash', volAt(r.x, r.y)); }
+      if (!(fl & 4) && (r.flags & 4)) Cars.reassemble(r.car);
+      r.flags = fl; r.ts = clamp(+s[13] || 0, -1, 1);
+      r.recv = now;
+    }
+  }
+  function onFire(m) {
+    if (mode !== 'race' || !m.b || (me && m.b.owner === me.id)) return;
+    const b = m.b;
+    addSlime({ id: b.id, owner: b.owner, x: +b.x, y: +b.y, vx: +b.vx, vy: +b.vy });
+    Snd.play('slimeFire', volAt(b.x, b.y));
+  }
+  function onHit(m) {
+    if (mode !== 'race') return;
+    const b = slimes.find(x => x.id === m.bid);
+    if (b) pop(b);
+    if (me && m.by === me.id) { Snd.play('ding'); tag('İSABET!'); }
+  }
+  function onHorn(m) {
+    if (mode !== 'race' || (me && m.id === me.id)) return;
+    const r = remotes.get(m.id); if (!r) return;
+    r.hornT = 0.8; Snd.horn(r.profile.horn, volAt(r.x, r.y) * 0.8);
+  }
+  function onFx(m) {
+    if (mode !== 'race' || m.k !== 'rear') return;
+    const [vid, ti] = String(m.v).split('|');
+    const victim = vid === (me && me.id) ? me : remotes.get(vid);
+    if (!victim) return;
+    bubble(victim, TAUNTS[(+ti || 0) % TAUNTS.length]);
+    Snd.play('alarm', volAt(victim.x, victim.y));
+  }
+  function onFin(m) { if (mode === 'race') finished.set(m.id, +m.time || 0); }
+  function onLeft(m) { const r = remotes.get(m.id); if (r) { Cars.remove(r.car); remotes.delete(m.id); } }
+  function horn() {
+    if (mode !== 'race' || !me) return;
+    me.hornT = 0.8; Snd.horn(me.profile.horn, 1); Room.send({ t: 'horn' });
+  }
+  function sendState() {
+    const k = me, r2 = x => Math.round(x * 100) / 100;
+    const flags = (k.slowT > 0 ? 1 : 0) | (k.done ? 2 : 0) | (k.crashT > 0 ? 4 : 0) | (k.sliding ? 8 : 0) | (k.fireT > 0 ? 16 : 0) | (k.invT > 0 ? 64 : 0);
+    Room.send({ t: 'st', s: [Math.round(k.x), Math.round(k.y), r2(k.a), Math.round(k.vx), Math.round(k.vy), Math.round(k.prog * 10) / 10, Math.round(k.h), r2(k.pitch), r2(k.roll), flags, k.dmg, k.wallHits, k.hitsTaken, r2(k.vis)] });
+  }
+
+  // ---------- Kamera ----------
+  const camPos = new THREE.Vector3(80, 30, 120), look = new THREE.Vector3();
+  let camDist = 6, camH = 2.2, camY = 0;
+  // kamera pistin dışına (ağaçların, direklerin içine) çıkmasın
+  function keepOnTrack(p) {
+    const cn = TR.nearest(p.x / S, p.z / S), lim = HW + 6;
+    if (cn.d > lim) { const f = lim / cn.d; p.x = (cn.x + (p.x / S - cn.x) * f) * S; p.z = (cn.y + (p.z / S - cn.y) * f) * S; }
+  }
+  function cameraRace(dt) {
+    const k = me, sp = Math.hypot(k.vx, k.vy), sp01 = Math.min(1.15, sp / MAXS), crashing = k.crashT > 0;
+    const fwd = k.vx * Math.cos(k.a) + k.vy * Math.sin(k.a);
+    let ta = k.a;
+    // kamera hız yönüne de bakar: kart kayınca burnunun içeri döndüğü görünür
+    if (crashing) ta = sp > 50 ? Math.atan2(k.vy, k.vx) : camA.a;
+    else if (sp > 60 && fwd > 0) ta = k.a + angd(Math.atan2(k.vy, k.vx), k.a) * 0.6;
+    camA.a += angd(ta, camA.a) * Math.min(1, dt * (crashing ? 2.5 : 6.5));
+    const fx = Math.cos(camA.a), fz = Math.sin(camA.a), e = Math.min(1, dt * 4);
+    camDist += ((crashing ? 8.5 : 5.2 + sp01 * 1.5) - camDist) * e;
+    camH += ((crashing ? 3.3 : 1.95 + sp01 * 0.3) - camH) * e;
+    camY += (Math.min(k.h, 200) * S * 0.7 - camY) * Math.min(1, dt * 8);
+    const px = k.x * S, pz = k.y * S, side = clamp(k.lean, -2.5, 2.5) * 0.2;
+    camPos.set(px - fx * camDist + fz * side, camY + camH, pz - fz * camDist - fx * side);
+    keepOnTrack(camPos);
+    camera.position.copy(camPos);
+    if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake * 0.5; camera.position.y += (Math.random() - 0.5) * shake * 0.5; shake = Math.max(0, shake - dt * 2.2); }
+    look.set(px + fx * 2.6, camY + 0.8, pz + fz * 2.6);
+    camera.lookAt(look);
+    camera.rotateZ(clamp(k.lean, -2.5, 2.5) * 0.012);
+    const fov = 60 + sp01 * 18;
+    if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
+    const lo = crashing ? 0 : clamp((sp01 - 0.72) / 0.28, 0, 1) * 0.42;
+    if (Math.abs(lo - linesOp) > 0.02) { linesOp = lo; $('lines').style.opacity = lo.toFixed(2); }
+  }
+  function cameraAttract(dt) {
+    const P = demos[0].car.root.position, t = attractT * 0.15;
+    const want = new THREE.Vector3(P.x + Math.cos(t) * 8.5, 2.6 + Math.sin(t * 0.7) * 1.1, P.z + Math.sin(t) * 8.5);
+    keepOnTrack(want);
+    camPos.lerp(want, Math.min(1, dt * 3));
+    camera.position.copy(camPos);
+    camera.lookAt(P.x, 0.8, P.z);
+    if (camera.fov !== 52) { camera.fov = 52; camera.updateProjectionMatrix(); }
+  }
+
+  // ---------- Mini harita ve gösterge ----------
+  const MM = { s: Math.min(340 / WORLD.w, 236 / WORLD.h) };
+  MM.ox = (360 - WORLD.w * MM.s) / 2; MM.oy = (250 - WORLD.h * MM.s) / 2;
+  function drawMini() {
+    const c = mctx;
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 360, 250);
+    c.setTransform(MM.s, 0, 0, MM.s, MM.ox, MM.oy);
+    c.lineJoin = 'round';
+    c.beginPath(); for (let i = 0; i <= TR.n; i += 4) c.lineTo(TR.x[i % TR.n], TR.y[i % TR.n]); c.closePath();
+    c.strokeStyle = '#ff2e88'; c.lineWidth = 2 * HW + 40; c.globalAlpha = 0.35; c.stroke(); c.globalAlpha = 1;
+    c.strokeStyle = '#4a4f8a'; c.lineWidth = 2 * HW; c.stroke();
+    c.fillStyle = '#fff'; c.fillRect(TR.x[0] - 20, TR.y[0] - HW, 40, 2 * HW);
+    for (const k of remotes.values()) { c.fillStyle = k.profile.color; c.beginPath(); c.arc(k.x, k.y, 55, 0, 7); c.fill(); }
+    if (me) {
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(me.x, me.y, 95, 0, 7); c.fill();
+      c.fillStyle = me.profile.color; c.beginPath(); c.arc(me.x, me.y, 70, 0, 7); c.fill();
+    }
+  }
+  const fmt = t => { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); };
+  function hud() {
+    if (!me) return;
+    $('hLap').textContent = 'Tur ' + Math.min(laps, Math.max(1, me.lapDone + 1)) + '/' + laps;
+    $('hTime').textContent = fmt(me.done ? me.time : raceT);
+    $('hPos').textContent = me.rank + '.';
+    $('hOf').textContent = '/' + (1 + remotes.size);
+    $('hSpeed').textContent = Math.round(Math.hypot(me.vx, me.vy) * 0.18);
+    $('hDmg').textContent = me.dmg === 0 ? 'Sapasağlam' : me.dmg < 4 ? 'Çizik' : me.dmg < 8 ? 'Hurda' : me.dmg < 10 ? 'Tam hurda' : 'Üç tekerlek';
+    const f = $('hCoolFill'); f.style.width = (100 * (1 - me.cool / COOL)) + '%'; f.classList.toggle('ready', me.cool <= 0);
+  }
+  function sounds(dt) {
+    const k = me, sp = Math.hypot(k.vx, k.vy), ground = k.h <= 0.5 || k.onRamp, crashing = k.crashT > 0;
+    k.load += ((k.gas ? 1 : 0) - k.load) * Math.min(1, dt * 9);
+    let rpm = clamp(sp / MAXS, 0.04, 1.1);
+    if (phase === 'countdown') rpm = k.load * 0.5;
+    else if (!ground && k.gas) rpm = Math.min(1.15, rpm + 0.18);       // havada tekerler boşa döner
+    Snd.engine(!crashing, rpm, k.load);
+    let sq = 0;
+    if (ground && !crashing) {
+      sq = clamp((k.slip - 0.95) * 1.4, 0, 1) * clamp((sp - 100) / 150, 0, 1);
+      if (k.brake && sp > 230) sq = Math.max(sq, 0.4);
+    }
+    Snd.squeal(sq);
+    // kerb tırtıkları
+    if (k.edge && ground && !crashing && sp > 90) {
+      k.rumbleT -= dt;
+      if (k.rumbleT <= 0) { k.rumbleT = Math.max(0.045, 26 / sp); Snd.play('rumble', 0.55); shake = Math.max(shake, 0.07); }
+    }
+  }
+
+  // ---------- Döngü ----------
+  let last = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    // kaza anı: kısa donma, ardından ağır çekim (sadece kendi kartım ve efektler)
+    let ldt = dt;
+    if (freeze > 0) { freeze -= dt; ldt = 0; } else if (slowmo > 0) { slowmo -= dt; ldt = dt * 0.3; }
+    let wt;
+    if (mode === 'race') {
+      raceT = (now - goAt) / 1000;
+      if (phase === 'countdown') {
+        const c = Math.ceil(-raceT);
+        if (c !== cdLast && c >= 1 && c <= 3) { cdLast = c; banner(String(c), 900); Snd.play('beep'); City.setStartLights(4 - c); lightsOff = false; }
+        if (raceT >= 0) { phase = 'race'; banner('GİT!', 900); Snd.play('go'); City.setStartLights(4); }
+      } else if (!lightsOff && raceT > 2) { lightsOff = true; City.setStartLights(0); }
+      wt = Math.max(0, raceT);
+      if (ldt > 0) stepMe(ldt);
+      stepRemotes(dt); stepSlimes(dt); stepBubbles(dt);
+      if (me && ldt > 0) kartFx(me, ldt, true);
+      World.stepCones(dt);
+      if (me && now - lastSend > 50) { lastSend = now; sendState(); }
+      if (Room.isHost) Room.hostTick(now);
+      // kamyon kornası
+      const tr = World.truckState(wt);
+      if (tr && me && Math.abs(tr.s) < HW + 260 && Math.abs(tr.s) > HW + 200 && !frame.honked) { frame.honked = true; Snd.play('truck', volAt(tr.x, tr.y)); }
+      if (!tr) frame.honked = false;
+      if (me) {
+        Cars.pose(me.car, { x: me.x, y: me.y, a: me.a, h: me.h, pitch: me.pitch, roll: me.roll, speed: me.vx * Math.cos(me.a) + me.vy * Math.sin(me.a), steer: me.vis, lean: me.lean, slimed: me.slowT > 0, fire: me.fireT > 0, alpha: me.invT > 0 ? 0 : 1, dt: ldt, showLabel: false });
+        cameraRace(dt);
+        sounds(dt);
+      }
+      for (const r of remotes.values()) {
+        const sp = r.vx * Math.cos(r.a) + r.vy * Math.sin(r.a);
+        Cars.pose(r.car, { x: r.x, y: r.y, a: r.a, h: r.h, pitch: r.pitch, roll: r.roll, speed: sp, steer: r.steer || 0, lean: (r.steer || 0) * Math.min(1, Math.abs(sp) / MAXS) * 2, slimed: !!(r.flags & 1), fire: !!(r.flags & 16), alpha: r.flags & 64 ? 0 : 1, dt, showLabel: true });
+      }
+      if (now - lastHud > 100) { lastHud = now; hud(); drawMini(); }
+    } else {
+      attractT += dt; wt = attractT;
+      demos.forEach((d, j) => {
+        const f = (attractT * (300 + j * 12) / TR.step + j * 26) % TR.n, i = Math.floor(f), i2 = (i + 1) % TR.n, t = f - i;
+        const a = TR.ang[i] + angd(TR.ang[i2], TR.ang[i]) * t, [nx, ny] = TR.nrm(i), off = [-38, 30, -4][j];
+        const x = TR.x[i] + (TR.x[i2] - TR.x[i]) * t + nx * off, y = TR.y[i] + (TR.y[i2] - TR.y[i]) * t + ny * off;
+        const turn = dt > 0 ? clamp(angd(a, d.pa) / dt / 1.6, -1, 1) : 0; d.pa = a;
+        d.steer += (turn - d.steer) * Math.min(1, dt * 6);
+        Cars.pose(d.car, { x, y, a, h: 0, pitch: 0, roll: 0, speed: 300, steer: d.steer, lean: d.steer * 1.6, slimed: false, fire: false, alpha: 1, dt, showLabel: true });
+        if (j === 0) {
+          d.fx = d.fx || { h: 0, vx: 0, vy: 0, dmg: 5, flags: 0, crashT: 0, smokeT: 0, skidT: 0 };
+          Object.assign(d.fx, { x, y, a });
+          kartFx(d.fx, dt, false);
+        }
+      });
+      cameraAttract(dt);
+    }
+    City.update(wt, dt);
+    Cars.stepDebris(ldt);
+    Fx.step(ldt || dt * 0.05);
+    City.render();
+  }
+  requestAnimationFrame(frame);
+
+  // ---------- Klavye / dokunmatik ----------
+  const KEYMAP = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'fire', KeyH: 'horn' };
+  addEventListener('keydown', e => {
+    if (e.target && e.target.tagName === 'INPUT') return;
+    const k = KEYMAP[e.code]; if (!k) return;
+    if (mode === 'race') { e.preventDefault(); touchMode = false; }
+    if (k === 'horn') { if (!e.repeat) horn(); return; }
+    keys[k] = true;
+  });
+  addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) keys[k] = false; });
+  addEventListener('blur', () => { for (const k in keys) keys[k] = false; for (const k in tkeys) tkeys[k] = false; });
+  document.querySelectorAll('#touch button').forEach(b => {
+    const k = b.dataset.k;
+    const on = e => { e.preventDefault(); Snd.ensure(); touchMode = true; b.classList.add('on'); if (k === 'horn') horn(); else tkeys[k] = true; };
+    const off = () => { b.classList.remove('on'); tkeys[k] = false; };
+    b.addEventListener('pointerdown', on);
+    b.addEventListener('pointerup', off);
+    b.addEventListener('pointercancel', off);
+    b.addEventListener('pointerleave', off);
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  });
+
+  return { get me() { return me; }, _dbg: { stepMe, crash, addDamage, keys }, start, stop, onStates, onFire, onHit, onHorn, onFx, onFin, onLeft, fmt, get racing() { return mode === 'race'; } };
+})();
