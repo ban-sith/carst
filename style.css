@@ -210,3 +210,6 @@ body.racing #bGfx { display: none; }
 #ono.on { animation: ono .9s cubic-bezier(.2, 1.6, .4, 1) forwards; }
 @keyframes ono { 0% { opacity: 0; transform: scale(.2) rotate(-14deg); } 18% { opacity: 1; transform: scale(1.15) rotate(-7deg); } 70% { opacity: 1; transform: scale(1) rotate(-6deg); } 100% { opacity: 0; transform: scale(1.1) rotate(-4deg) translateY(-30px); } }
 @media (prefers-reduced-motion: reduce) { #impact.on, #ono.on { animation: none; } #game.impact { filter: none; } #lines { display: none; } }
+
+.numrow { align-items: center; flex-wrap: nowrap; }
+#num { width: 76px; flex: none; text-align: center; font-family: "Russo One", sans-serif; font-size: 20px; }

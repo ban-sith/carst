@@ -78,6 +78,7 @@ const Snd = (() => {
       tone({ f: 85, f2: 38, d: 0.45, v: 0.5 * k });
       [0.06, 0.15, 0.26, 0.4, 0.55].forEach((at, i) => { tone({ f: 420 + i * 130, f2: 260, d: 0.16, v: 0.06 * k, type: 'triangle', at }); noise({ d: 0.07, v: 0.1 * k, f: 2400, type: 'bandpass', q: 3, at }); });
     },
+    chop(k) { noise({ d: 0.2, v: 0.38 * k, f: 2400, f2: 500, type: 'bandpass', q: 1.6 }); tone({ f: 320, f2: 80, d: 0.22, v: 0.26 * k, type: 'sawtooth' }); },
     crunch(k) { noise({ d: 0.2, v: 0.32 * k, f: 1300, f2: 350, type: 'bandpass', q: 1.5 }); tone({ f: 200, f2: 110, d: 0.14, v: 0.2 * k, type: 'triangle' }); },
     scrape(k) { noise({ d: 0.14, v: 0.1 * k, f: 2600, type: 'bandpass', q: 2 }); },
     thud(k) { tone({ f: 110, f2: 50, d: 0.18, v: 0.4 * k }); noise({ d: 0.1, v: 0.12 * k, f: 500 }); },
@@ -117,7 +118,7 @@ const Snd = (() => {
     }],
   ];
 
-  // ---------- Kart motoru: tek silindirli, vitessiz. Devir doğrudan hıza bağlı. ----------
+  // ---------- Yedek motor (kayıt yüklenemezse): sentez, tek silindir ----------
   function buildEngine() {
     const N = 28, re = new Float32Array(N), im = new Float32Array(N);
     for (let n = 1; n < N; n++) im[n] = (1 / Math.pow(n, 0.85)) * (n === 2 ? 1.5 : n === 3 ? 1.25 : n === 5 ? 1.15 : 1) * (n % 2 ? 1 : 0.85);
@@ -143,10 +144,8 @@ const Snd = (() => {
     o1.start(); o2.start(); ns.start(); lfo.start();
     eng = { o1, o2, nbp, ng, lp, out, lfo, lg, rpm: 0.1 };
   }
-  // rpm01: 0 rölanti .. 1 tam devir, load: 0 gaz kesik .. 1 tam gaz
-  function engine(on, rpm01, load) {
-    if (!ac) return;
-    if (!eng) buildEngine();
+  function synthEngine(on, rpm01, load) {
+    if (!eng) { if (!on) return; buildEngine(); }
     const t = ac.currentTime;
     eng.rpm += (rpm01 - eng.rpm) * 0.25;
     const f = 34 + eng.rpm * 108;                     // ~2000..8500 d/d
@@ -158,6 +157,86 @@ const Snd = (() => {
     eng.ng.gain.setTargetAtTime(0.03 + load * 0.07, t, 0.05);
     eng.lp.frequency.setTargetAtTime(320 + eng.rpm * 900 + load * 1500, t, 0.06);
     eng.out.gain.setTargetAtTime(on ? 0.035 + load * 0.05 + eng.rpm * 0.02 : 0, t, 0.07);
+  }
+  // ---------- Kart motoru: gerçek 6,5 beygirlik kart kaydından kesilmiş ateşleme darbeleri ----------
+  // audio/motor.wav: 80 ms aralıklı yuvalarda 28 rölanti + 16 gazlı darbe (Freesound, Hanbaal, CC0).
+  // Her ateşlemede bir darbe çalınır; devir arttıkça darbeler sıklaşır, ses perdesi bozulmaz.
+  const GR = { url: 'audio/motor.wav', slot: 0.08, pre: 0.008, idle: { n: 28, len: 0.078, off: 0, f: 12 }, load: { n: 16, len: 0.054, off: 28, f: 18.8 }, F0: 12.5, F1: 45 };
+  let grainBuf = null, grainSt = 0, mot = null;
+  function loadGrains() {
+    if (grainSt) return;
+    grainSt = 1;
+    fetch(GR.url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then(b => new Promise((ok, no) => ac.decodeAudioData(b, ok, no)))
+      .then(buf => { grainBuf = buf; grainSt = 2; }, () => { grainSt = 3; });
+  }
+  function grain(bank, i, t, f, amp) {
+    if (amp < 0.03) return;
+    const rate = Math.pow(f / bank.f, 0.32), full = bank.len / rate;
+    const dur = Math.min(full, Math.max(0.03, 1.7 / f) + GR.pre / rate);
+    const when = Math.max(ac.currentTime, t - GR.pre / rate);
+    const s = ac.createBufferSource(); s.buffer = grainBuf; s.playbackRate.value = rate;
+    const g = ac.createGain(); g.gain.setValueAtTime(amp, when);
+    if (dur < full) { g.gain.setValueAtTime(amp, when + dur * 0.6); g.gain.linearRampToValueAtTime(0, when + dur); }
+    s.connect(g); g.connect(mot.lp);
+    s.start(when, (bank.off + i) * GR.slot, dur * rate);
+  }
+  function fireSched() {
+    if (!mot || !mot.on) return;
+    const now = ac.currentTime;
+    if (mot.next < now) mot.next = now + 0.02;
+    while (mot.next < now + 0.13) {
+      const f = GR.F0 + mot.rpm * (GR.F1 - GR.F0), ld = mot.load;
+      const amp = (0.55 + 0.45 * ld) * (0.9 + Math.random() * 0.2) * Math.pow(GR.F0 / f, 0.22);
+      mot.ii = (mot.ii + 1 + (Math.random() * 3 | 0)) % GR.idle.n;
+      mot.li = (mot.li + 1 + (Math.random() * 3 | 0)) % GR.load.n;
+      grain(GR.idle, mot.ii, mot.next, f, amp * (1 - 0.7 * ld));
+      grain(GR.load, mot.li, mot.next, f, amp * ld);
+      const jit = 0.008 + 0.035 * (1 - mot.rpm) * (1 - ld * 0.5);
+      mot.next += (1 / f) * (1 + (Math.random() * 2 - 1) * jit);
+    }
+  }
+  function sampleEngine(on, rpm01, load) {
+    if (!mot) {
+      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1500; lp.Q.value = 0.5;
+      const out = ac.createGain(); out.gain.value = 0;
+      lp.connect(out); out.connect(sfxG);
+      mot = { lp, out, rpm: 0, load: 0, on: false, next: 0, ii: 0, li: 0, timer: null };
+    }
+    const t = ac.currentTime;
+    mot.rpm += (Math.max(0, Math.min(1, rpm01)) - mot.rpm) * 0.25;
+    mot.load += (Math.max(0, Math.min(1, load)) - mot.load) * 0.2;
+    mot.lp.frequency.setTargetAtTime(1300 + mot.load * 2600 + mot.rpm * 1300, t, 0.06);
+    mot.out.gain.setTargetAtTime(on ? 0.42 : 0, t, 0.08);
+    if (on && !mot.on) { mot.on = true; mot.next = t + 0.03; mot.timer = setInterval(fireSched, 25); }
+    else if (!on && mot.on) { mot.on = false; clearInterval(mot.timer); mot.timer = null; }
+    fireSched();
+  }
+  // rpm01: 0 rölanti .. 1 tam devir, load: 0 gaz kesik .. 1 tam gaz
+  function engine(on, rpm01, load) {
+    if (!ac) return;
+    loadGrains();
+    if (grainSt === 2) { if (eng) synthEngine(false, rpm01, load); sampleEngine(on, rpm01, load); }
+    else if (grainSt === 3) synthEngine(on, rpm01, load);
+  }
+  // pervane uğultusu: yaklaştıkça yükselir, kanat geçişleriyle titrer
+  let fanS = null;
+  function fan(level, hz) {
+    if (!ac) return;
+    if (!fanS) {
+      if (level <= 0) return;
+      const ns = ac.createBufferSource(); ns.buffer = getNoise(); ns.loop = true;
+      const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 230; bp.Q.value = 0.9;
+      const g = ac.createGain(); g.gain.value = 0;
+      const lfo = ac.createOscillator(); lfo.type = 'sine'; const lg = ac.createGain(); lg.gain.value = 0;
+      lfo.connect(lg); lg.connect(g.gain);
+      ns.connect(bp); bp.connect(g); g.connect(sfxG); ns.start(); lfo.start();
+      fanS = { g, lfo, lg };
+    }
+    const t = ac.currentTime, l = Math.max(0, Math.min(1, level));
+    fanS.g.gain.setTargetAtTime(l * l * 0.2, t, 0.08);
+    fanS.lg.gain.setTargetAtTime(l * l * 0.14, t, 0.08);
+    fanS.lfo.frequency.setTargetAtTime(Math.max(0.3, hz), t, 0.1);
   }
   // lastik sesi: kayma arttıkça yükselir
   function squeal(level) {
@@ -209,7 +288,7 @@ const Snd = (() => {
   }
 
   return {
-    ensure, HORNS, engine, squeal,
+    ensure, HORNS, engine, squeal, fan,
     get state() { return st; },
     play(name, k = 1, at = 0) { if (ac && S[name]) S[name](Math.max(0.01, k), at); },
     horn(id, k = 1) { if (!ac) return; (HORNS.find(x => x[0] === id) || HORNS[0])[2](k); },

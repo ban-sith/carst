@@ -1,6 +1,8 @@
 'use strict';
 // Gerçek yarış kartı modeli (cel-shading), hasar, komple dağılma ve geri toplanma, parçacıklar, fren izleri.
 const COLORS = ['#ff2e63', '#ff9f1c', '#ffe156', '#2bff88', '#00e5ff', '#3d5afe', '#b14cff', '#f2f2f2', '#2b2e3b'];
+// plaka: [kimlik, ad, zemin, yazı]
+const PLATES = [['beyaz', 'Beyaz', '#f4f4ff', '#0b0820'], ['sari', 'Sarı', '#ffe156', '#0b0820'], ['siyah', 'Siyah', '#15102e', '#f4f4ff'], ['kirmizi', 'Kırmızı', '#ff3d6a', '#f4f4ff']];
 const PATTERNS = [['duz', 'Düz'], ['serit', 'Şerit'], ['alev', 'Alev'], ['simsek', 'Şimşek'], ['dama', 'Dama'], ['yildiz', 'Yıldız']];
 
 function sanitizeProfile(p) {
@@ -12,6 +14,8 @@ function sanitizeProfile(p) {
     helmet: COLORS.includes(p.helmet) ? p.helmet : COLORS[7],
     pattern: PATTERNS.some(x => x[0] === p.pattern) ? p.pattern : 'serit',
     horn: Snd.HORNS.some(h => h[0] === p.horn) ? p.horn : 'dut',
+    num: p.num !== '' && p.num != null && Number.isInteger(+p.num) && +p.num >= 0 && +p.num <= 99 ? +p.num : 1 + hashStr(name) % 98,
+    plate: PLATES.some(x => x[0] === p.plate) ? p.plate : 'beyaz',
   };
 }
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
@@ -53,13 +57,14 @@ function nameTex(name, color) {
   });
 }
 const numTexCache = {};
-function numTex(nr) {
-  if (!numTexCache[nr]) numTexCache[nr] = canvasTex(64, 64, (c, w) => {
-    c.fillStyle = '#f4f4ff'; c.beginPath(); c.arc(w / 2, w / 2, w * 0.47, 0, 7); c.fill();
-    c.strokeStyle = '#0b0820'; c.lineWidth = 4; c.stroke();
-    c.fillStyle = '#0b0820'; c.font = '800 34px "Russo One", "Arial Black", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(nr), w / 2, w / 2 + 3);
+function numTex(nr, plate) {
+  const key = nr + '|' + plate, pl = PLATES.find(x => x[0] === plate) || PLATES[0];
+  if (!numTexCache[key]) numTexCache[key] = canvasTex(128, 128, (c, w) => {
+    c.fillStyle = pl[2]; c.beginPath(); c.arc(w / 2, w / 2, w * 0.46, 0, 7); c.fill();
+    c.strokeStyle = '#0b0820'; c.lineWidth = 8; c.stroke();
+    c.fillStyle = pl[3]; c.font = '800 ' + (String(nr).length > 1 ? 66 : 78) + 'px "Russo One", "Arial Black", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(nr), w / 2, w / 2 + 6);
   });
-  return numTexCache[nr];
+  return numTexCache[key];
 }
 
 const Cars = (() => {
@@ -97,11 +102,13 @@ const Cars = (() => {
     const nose = add('nose', grp(0.98, 0.3, 0, box(0.48, 0.2, 0.6, PAINT, 0, 0, 0), box(0.3, 0.03, 0.2, M.white, 0.02, 0.105, 0, 0.01)));
     nose.rotation.z = -0.16;
     add('fbumper', grp(1.25, 0.2, 0, box(0.15, 0.13, 1.3, PAINT2, 0, 0, 0), box(0.2, 0.1, 0.1, PAINT2, -0.1, 0, 0.6), box(0.2, 0.1, 0.1, PAINT2, -0.1, 0, -0.6)));
-    const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), new THREE.MeshBasicMaterial({ map: numTex(1 + hashStr(id + p.name) % 98), transparent: true }));
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), new THREE.MeshBasicMaterial({ map: numTex(p.num, p.plate), transparent: true }));
     plate.position.set(0.032, 0.02, 0); plate.rotation.y = Math.PI / 2;
     const nassau = add('nassau', grp(0.54, 0.6, 0, box(0.05, 0.44, 0.46, PAINT, 0, 0, 0), plate));
     nassau.rotation.z = 0.42;
     const seatBack = box(0.07, 0.48, 0.42, M.seat, -0.24, 0.24, 0); seatBack.rotation.z = 0.22;
+    // arkadan gelenler görsün diye koltuğun arkasında da numara
+    const plateB = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.36), plate.material); plateB.position.set(-0.042, 0.02, 0); plateB.rotation.y = -Math.PI / 2; seatBack.add(plateB);
     add('seat', grp(-0.24, 0.22, 0, box(0.42, 0.07, 0.42, M.seat, 0, 0, 0), seatBack, box(0.3, 0.2, 0.05, M.seat, -0.06, 0.1, 0.22), box(0.3, 0.2, 0.05, M.seat, -0.06, 0.1, -0.22)));
     add('podL', grp(0.1, 0.27, -0.5, box(0.82, 0.17, 0.24, PAINT, 0, 0, 0), box(0.5, 0.03, 0.1, M.white, 0, 0.09, 0, 0.01)));
     add('podR', grp(0.1, 0.27, 0.5, box(0.82, 0.17, 0.24, PAINT, 0, 0, 0), box(0.5, 0.03, 0.1, M.white, 0, 0.09, 0, 0.01)));

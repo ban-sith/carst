@@ -249,7 +249,10 @@ const City = (() => {
   scene.add(new THREE.Mesh(ribbon(HW, -HW, 0.4, RV), new THREE.MeshStandardMaterial({ map: roadTex, roughnessMap: roadRough, roughness: 1, metalness: 0, envMapIntensity: 1.5 })));
 
   // ---------- Lastik bariyerler ----------
-  const gap = i => Math.abs(wrapIdx(((i % n) + n) % n - World.truck.i)) < 9;
+  // süsler pervanelere ve pistin başka bir kolunun içine denk gelmesin
+  const nearFan = (x, y, m) => World.fans.some(f => Math.hypot(f.x - x, f.y - y) < f.hub + m);
+  const fanIdx = (i, m) => World.fans.some(f => Math.abs(wrapIdx(((i % n) + n) % n - f.i)) < m);
+  const clear = (x, y, m) => TR.nearest(x, y).d >= HW + m;
   const tireTex = canvasTex(128, 128, (c, w, h) => {
     c.fillStyle = '#0b0820'; c.fillRect(0, 0, w, h);
     c.fillStyle = '#2c2954'; c.fillRect(0, 0, w, 7);
@@ -266,7 +269,6 @@ const City = (() => {
     const a = HW + 4, b = HW + 17, H = 15, pos = [], uv = [], idx = [];
     let vi = 0;
     for (let i = 0; i < n; i++) {
-      if (gap(i) || gap(i + 1)) continue;
       const q = [];
       for (const j of [i, (i + 1) % n]) { const [nx, ny] = TR.nrm(j); q.push([TR.x[j] + nx * side * a, TR.y[j] + ny * side * a], [TR.x[j] + nx * side * b, TR.y[j] + ny * side * b]); }
       const u1 = i * TR.step * S / 1.3, u2 = (i + 1) * TR.step * S / 1.3;
@@ -328,7 +330,7 @@ const City = (() => {
   const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), e4 = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), v4 = new THREE.Vector3();
   {
     const idxs = [];
-    for (let i = 12; i < n - 10; i += 34) if (!gap(i) && !gap(i + 5) && !gap(i - 5)) idxs.push(i);
+    for (let i = 12; i < n - 10; i += 34) { const [nx, ny] = TR.nrm(i), px = TR.x[i] - nx * (HW + 34), py = TR.y[i] - ny * (HW + 34); if (clear(px, py, 26) && !nearFan(px, py, 80)) idxs.push(i); }
     const N = idxs.length, PH = 8.2;
     const poleG = new THREE.BoxGeometry(0.26, PH, 0.26); poleG.translate(0, PH / 2, 0);
     const poles = new THREE.InstancedMesh(poleG, toon(0x4a3a5c), N);
@@ -384,12 +386,11 @@ const City = (() => {
   {
     const R = rng(21), pos = [], uv = [], nor = [], col = [], idx = [];
     const PAL = [0x4a4fa0, 0x5c4aa6, 0x3d5c9e, 0x6c4a92, 0x44529c, 0x3a4488, 0x7a4f8f].map(h => new THREE.Color(h));
-    const tl = World.truck, onTruckLine = (x, y) => { const rx = x - tl.cx, ry = y - tl.cy; return Math.abs(-rx * tl.ny + ry * tl.nx) < 190 && Math.hypot(rx, ry) < 900; };
     let vi = 0;
     for (let gx = -900; gx < WORLD.w + 900; gx += 270) for (let gy = -900; gy < WORLD.h + 900; gy += 270) {
       const x = gx + R() * 70, y = gy + R() * 70, w = 140 + R() * 110, d = 140 + R() * 110;
       const nr = TR.nearest(x, y);
-      if (nr.d < HW + 75 + Math.max(w, d) * 0.72 || onTruckLine(x, y)) continue;
+      if (nr.d < HW + 75 + Math.max(w, d) * 0.72) continue;
       const outer = x < 0 || y < 0 || x > WORLD.w || y > WORLD.h;
       const h = (outer ? 300 : 150) + R() * (outer ? 700 : 380), c0 = PAL[(R() * PAL.length) | 0];
       const X0 = (x - w / 2) * S, X1 = (x + w / 2) * S, Z0 = (y - d / 2) * S, Z1 = (y + d / 2) * S, Y1 = h * S;
@@ -439,8 +440,10 @@ const City = (() => {
   const SIGNS = [['KEBAP 24', '#ffb000'], ['ラーメン', '#ff2e88', 1], ['OTO TAMİR', '#00e5ff'], ['ドリフト', '#2bff88', 1], ['GECE KULÜBÜ', '#ff2e88'], ['ケバブ', '#ffb000', 1], ['PİDE', '#ffb000'], ['カート', '#00e5ff', 1], ['OTOPARK', '#b14cff'], ['夜市', '#ff4d4d', 1], ['ÇİĞ KÖFTE', '#2bff88'], ['ゲーム', '#b14cff', 1], ['BİLARDO', '#00e5ff'], ['GARAJ', '#ff4d4d']];
   SIGNS.forEach(([text, col, vert], k) => {
     const i = Math.floor((k + 0.35) / SIGNS.length * n);
-    if (gap(i) || i < 30) return;
-    const sd = 1, [nx, ny] = TR.nrm(i);
+    if (i < 30) return;
+    const [nx, ny] = TR.nrm(i), ok = d => clear(TR.x[i] + nx * d * (HW + 58), TR.y[i] + ny * d * (HW + 58), 50) && !nearFan(TR.x[i] + nx * d * (HW + 58), TR.y[i] + ny * d * (HW + 58), 120);
+    const sd = ok(1) ? 1 : ok(-1) ? -1 : 0;
+    if (!sd) return;
     const px = TR.x[i] + nx * sd * (HW + 58), py = TR.y[i] + ny * sd * (HW + 58);
     const g = new THREE.Group(), hdr = new THREE.Color(0xffffff).multiplyScalar(1.45), pm = toon(0x3a3566);
     if (vert) {
@@ -465,10 +468,10 @@ const City = (() => {
   {
     const R = rng(77), trees = [];
     for (let i = 6; i < n; i += 13) for (const sd of [1, -1]) {
-      if (gap(i - 6) || gap(i + 6) || R() < 0.25) continue;
+      if (R() < 0.25) continue;
       const [nx, ny] = TR.nrm(i), off = HW + 52 + R() * 22;
       const x = TR.x[i] + nx * sd * off, y = TR.y[i] + ny * sd * off;
-      if (TR.nearest(x, y).d < HW + 46) continue;
+      if (TR.nearest(x, y).d < HW + 46 || nearFan(x, y, 150)) continue;
       if (trees.some(t => Math.hypot(t.x - x, t.y - y) < 70)) continue;
       trees.push({ x, y, s: 0.8 + R() * 0.5, r: R() * 6 });
     }
@@ -501,7 +504,7 @@ const City = (() => {
   // ---------- Fener dizileri ----------
   {
     const idxs = [];
-    for (let i = 44; i < n - 30; i += 52) if (!gap(i - 4) && !gap(i + 4) && Math.abs(wrapIdx(i - World.ri)) > 26) idxs.push(i);
+    for (let i = 44; i < n - 30; i += 52) if (!fanIdx(i, 16)) idxs.push(i);
     const K = 7, lan = new THREE.InstancedMesh(new THREE.SphereGeometry(0.34, 12, 8), neon(0xff6a3a, 1.9), idxs.length * K);
     const caps = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.16, 0.86, 8), toon(0x2a1838), idxs.length * K);
     const poleG = new THREE.CylinderGeometry(0.09, 0.11, 5.9, 6); poleG.translate(0, 2.95, 0);
@@ -535,8 +538,8 @@ const City = (() => {
     const bodies = [0xff3d6a, 0x3d6aff, 0xf4f4ff];
     for (let k = 0; k < 9; k++) {
       const i = Math.floor((k + 0.7) / 9 * n);
-      if (gap(i - 3) || gap(i + 3)) continue;
       const [nx, ny] = TR.nrm(i), g = new THREE.Group();
+      if (!clear(TR.x[i] + nx * (HW + 30), TR.y[i] + ny * (HW + 30), 24) || nearFan(TR.x[i] + nx * (HW + 30), TR.y[i] + ny * (HW + 30), 90)) continue;
       const body = ink(new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.9, 1.0), toon(bodies[k % 3])), 0.045); body.position.y = 0.95; g.add(body);
       const f = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 1.7), new THREE.MeshBasicMaterial({ map: front, color: new THREE.Color(0xffffff).multiplyScalar(1.25) }));
       f.position.set(0.41, 0.98, 0); f.rotation.y = Math.PI / 2; g.add(f);
@@ -547,110 +550,40 @@ const City = (() => {
     }
   }
 
-  // ---------- Engeller ----------
-  // Rampa
-  {
-    const ri = World.ri, L = World.RLEN * TR.step * S, H = World.RH * S, Wd = (HW - 22) * 2 * S;
-    const shape = new THREE.Shape(); shape.moveTo(0, 0); shape.lineTo(L, H); shape.lineTo(L, 0); shape.closePath();
-    const g = new THREE.ExtrudeGeometry(shape, { depth: Wd, bevelEnabled: false });
-    g.translate(0, 0, -Wd / 2);
-    const stripe = canvasTex(256, 64, (c, w, h) => { for (let x = 0; x < w; x += 64) { c.fillStyle = '#ffe156'; c.fillRect(x, 0, 32, h); c.fillStyle = '#0b0820'; c.fillRect(x + 32, 0, 32, h); } }, true);
-    stripe.repeat.set(0.25, 0.25);
-    const ramp = ink(new THREE.Mesh(g, toon(0xffffff, { map: stripe })), 0.06);
-    ramp.position.copy(P3(TR.x[ri], TR.y[ri], 0.4)); ramp.rotation.y = -TR.ang[ri];
-    scene.add(ramp);
-    const pool = groundGlow(0xffe156, 8, 0.3); pool.position.copy(P3(TR.x[ri], TR.y[ri], 2)); scene.add(pool);
-  }
-  // Polis arabası
-  {
-    const p = World.police, g = new THREE.Group(), L = p.len * S, Wd = p.wid * S;
-    const body = ink(new THREE.Mesh(new THREE.BoxGeometry(L, 0.7, Wd), toon(0x1c1a3a)), 0.05); body.position.y = 0.6; g.add(body);
-    const doors = new THREE.Mesh(new THREE.BoxGeometry(L * 0.5, 0.5, Wd + 0.03), toon(0xf4f4ff)); doors.position.y = 0.62; g.add(doors);
-    const cab = ink(new THREE.Mesh(new THREE.BoxGeometry(L * 0.5, 0.55, Wd * 0.88), toon(0x8fd8ff)), 0.05); cab.position.set(-0.2, 1.2, 0); g.add(cab);
-    const red = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.22, 0.7), neon(0xff2030, 2.4)); red.position.set(-0.2, 1.6, -0.4); g.add(red);
-    const blue = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.22, 0.7), neon(0x2060ff, 2.4)); blue.position.set(-0.2, 1.6, 0.4); g.add(blue);
-    const rg = groundGlow(0xff2030, 8, 0.7), bg = groundGlow(0x2060ff, 8, 0.7);
-    rg.position.set(-0.2, 0.1, -2.4); bg.position.set(-0.2, 0.1, 2.4); g.add(rg, bg);
-    const wg = new THREE.CylinderGeometry(0.36, 0.36, 0.3, 12).rotateX(Math.PI / 2), wm = toon(0x15102e);
-    for (const x of [-L * 0.3, L * 0.3]) for (const z of [-Wd / 2, Wd / 2]) { const w = new THREE.Mesh(wg, wm); w.position.set(x, 0.36, z); g.add(w); }
-    g.position.copy(P3(p.x, p.y, 0)); g.rotation.y = -p.a;
-    scene.add(g);
-    flashers.push(t => { const on = Math.floor(t * 6) % 2; red.visible = rg.visible = !!on; blue.visible = bg.visible = !on; });
-  }
-  // Koniler
-  const coneG = new THREE.ConeGeometry(0.32, 0.9, 10); coneG.translate(0, 0.45, 0);
-  const coneMat = toon(0xff7a1a), bandMat = toon(0xf4f4ff), bandG = new THREE.CylinderGeometry(0.15, 0.21, 0.16, 10);
-  const coneMeshes = World.cones.map(() => {
-    const m = ink(new THREE.Mesh(coneG, coneMat), 0.04);
-    const band = new THREE.Mesh(bandG, bandMat); band.position.y = 0.5; m.add(band);
-    scene.add(m); return m;
+  // ---------- Dönen pervaneler ----------
+  const hazard = canvasTex(256, 64, (c, w, h) => { for (let x = -h; x < w; x += 64) { c.fillStyle = '#ffe156'; c.fillRect(0, 0, w, h); } c.fillStyle = '#0b0820'; for (let x = -h; x < w + h; x += 64) { c.beginPath(); c.moveTo(x, h); c.lineTo(x + 32, h); c.lineTo(x + 32 + h, 0); c.lineTo(x + h, 0); c.fill(); } }, true);
+  const fanMeshes = World.fans.map(f => {
+    const g = new THREE.Group(), R = f.R * S, hub = f.hub * S;
+    const base = ink(new THREE.Mesh(new THREE.CylinderGeometry(hub, hub * 1.25, 1.0, 16), toon(0xffffff, { map: hazard })), 0.05); base.position.y = 0.5; g.add(base);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(hub * 0.6, 12, 8), neon(0xff2030, 2.2)); cap.position.y = 1.05; g.add(cap);
+    const rotor = new THREE.Group(); rotor.position.y = 0.62; g.add(rotor);
+    const bladeG = new THREE.BoxGeometry(R - hub * 0.5, 0.09, 0.62); bladeG.translate((R + hub * 0.5) / 2, 0, 0);
+    const edgeG = new THREE.BoxGeometry(R - hub, 0.11, 0.09); edgeG.translate((R + hub) / 2, 0, 0);
+    const steel = toon(0xdfe6ff), hot = neon(0xff5a1a, 2.0);
+    for (let b = 0; b < f.blades; b++) {
+      const bl = new THREE.Group(); bl.rotation.y = -b * Math.PI * 2 / f.blades;
+      bl.add(ink(new THREE.Mesh(bladeG, steel), 0.035));
+      const e = new THREE.Mesh(edgeG, hot); e.position.z = (f.w > 0 ? 1 : -1) * 0.3; bl.add(e);
+      rotor.add(bl);
+    }
+    // hızlı dönenlerde bulanık disk, yerde tehlike halkası
+    const fast = Math.min(1, Math.abs(f.w) / 4.4);
+    const blur = new THREE.Mesh(new THREE.CircleGeometry(R, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xbfd0ff, transparent: true, opacity: 0.10 * fast, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+    blur.position.y = 0.62; g.add(blur);
+    const ringM = new THREE.Mesh(new THREE.RingGeometry(R - 0.12, R + 0.06, 56).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff2030).multiplyScalar(1.7), transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+    ringM.position.y = 0.05; g.add(ringM);
+    const pool = groundGlow(0xff3030, R * 1.15, 0.22); pool.position.y = 0.06; g.add(pool);
+    g.position.copy(P3(f.x, f.y, 0)); scene.add(g);
+    return { rotor, cap, ringM };
   });
-  // Yanan variller
-  const barrelMeshes = World.barrels.map(b => {
-    const g = new THREE.Group();
-    const d = ink(new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.6, 14), toon(0x4f8a6a)), 0.05); d.position.y = 0.8; g.add(d);
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.77, 0.77, 0.22, 14), toon(0xffe156)); band.position.y = 1.0; g.add(band);
-    const mk = (col, k) => new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: new THREE.Color(col).multiplyScalar(k), blending: THREE.AdditiveBlending, depthWrite: false }));
-    const fl = mk(0xff6a1a, 1.0); fl.position.y = 2.3; g.add(fl);
-    const fl2 = mk(0xffe156, 1.0); fl2.position.y = 1.95; g.add(fl2);
-    const pool = groundGlow(0xff6a1a, 5, 0.3); pool.position.y = 0.08; g.add(pool);
-    g.position.copy(P3(b.x, b.y, 0)); scene.add(g);
-    return { fl, fl2, pool };
-  });
-  flashers.push(t => barrelMeshes.forEach((b, i) => {
-    const f = 1 + Math.sin(t * 17 + i) * 0.15 + Math.sin(t * 29 + i * 2) * 0.1;
-    b.fl.scale.set(1.7 * f, 2.6 * f, 1); b.fl2.scale.set(1.0 / f, 1.7 * f, 1); b.pool.material.opacity = 0.22 + 0.08 * f;
-  }));
-  // Yangın musluğu
-  const hyd = World.hydrant;
-  {
-    const g = new THREE.Group(), rm = toon(0xff3d6a);
-    const body = ink(new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.42, 1.2, 10), rm), 0.045); body.position.y = 0.6; g.add(body);
-    const cap = ink(new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 8), rm), 0.045); cap.position.y = 1.22; g.add(cap);
-    g.position.copy(P3(hyd.x, hyd.y, 0)); scene.add(g);
-  }
-  const jetMat = new THREE.SpriteMaterial({ map: PUFF, color: 0xbfe8ff, transparent: true, opacity: 0.9, depthWrite: false });
-  const jets = [];
-  for (let k = 0; k < 22; k++) { const s = new THREE.Sprite(jetMat); scene.add(s); jets.push(s); }
-  const puddle = groundGlow(0x6fc3ff, hyd.r * S * 1.3, 0.0); puddle.position.copy(P3(hyd.jx, hyd.jy, 1.3)); scene.add(puddle);
   flashers.push(t => {
-    const on = World.hydOn(t);
-    puddle.material.opacity += ((on ? 0.6 : 0) - puddle.material.opacity) * 0.08;
-    jets.forEach((s, k) => {
-      s.visible = on;
-      if (!on) return;
-      const p = (t * 1.4 + k / jets.length) % 1;
-      const sx = hyd.x + (hyd.jx - hyd.x) * p + Math.sin(k * 7.3) * 18 * p, sy = hyd.y + (hyd.jy - hyd.y) * p + Math.cos(k * 5.1) * 18 * p;
-      s.position.copy(P3(sx, sy, 20 + Math.sin(p * Math.PI) * 140));
-      const sc = 0.5 + p * 1.3; s.scale.set(sc, sc, 1);
-    });
+    const on = Math.floor(t * 5) % 2;
+    World.fans.forEach((f, i) => { const m = fanMeshes[i]; m.rotor.rotation.y = -World.fanAngle(f, t); m.cap.visible = !!on; m.ringM.material.opacity = 0.6 + 0.3 * Math.sin(t * 6 + i); });
   });
-  // Çöp kamyonu
-  const truckG = new THREE.Group();
-  {
-    const tr = World.truck, L = tr.len * S, Wd = tr.wid * S;
-    const cont = ink(new THREE.Mesh(new THREE.BoxGeometry(L * 0.72, 2.6, Wd), toon(0x3fbf7a)), 0.07); cont.position.set(-L * 0.13, 1.9, 0); truckG.add(cont);
-    const logoM = new THREE.MeshBasicMaterial({ map: neonTex('ÇÖP', '#2bff88', 256, 128), color: new THREE.Color(0xffffff).multiplyScalar(1.3) });
-    for (const sd of [-1, 1]) { const logo = new THREE.Mesh(new THREE.PlaneGeometry(L * 0.5, 1.3), logoM); logo.position.set(-L * 0.13, 2, sd * (Wd / 2 + 0.03)); if (sd < 0) logo.rotation.y = Math.PI; truckG.add(logo); }
-    const cabM = ink(new THREE.Mesh(new THREE.BoxGeometry(L * 0.25, 2.2, Wd), toon(0xf4f4ff)), 0.07); cabM.position.set(L * 0.37, 1.6, 0); truckG.add(cabM);
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.8, Wd * 0.85), toon(0x8fd8ff)); glass.position.set(L * 0.5, 2.1, 0); truckG.add(glass);
-    const wg = new THREE.CylinderGeometry(0.55, 0.55, 0.4, 14).rotateX(Math.PI / 2), wm = toon(0x15102e);
-    for (const x of [-3, -1.4, 3]) for (const z of [-1.5, 1.5]) { const w = ink(new THREE.Mesh(wg, wm), 0.04); w.position.set(x, 0.55, z); truckG.add(w); }
-    const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 1), neon(0xffb000, 2.4)); beacon.position.set(L * 0.37, 2.9, 0); truckG.add(beacon);
-    const bglow = groundGlow(0xffb000, 10, 0.6); bglow.position.y = 0.1; truckG.add(bglow);
-    const head = new THREE.Mesh(new THREE.PlaneGeometry(11, 5.5), glowMat(0xfff2cc, 0.55)); head.rotation.x = -Math.PI / 2; head.position.set(L * 0.5 + 5, 0.1, 0); truckG.add(head);
-    for (const z of [-1, 1]) { const hl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.25, 0.4), neon(0xfff2cc, 2.2)); hl.position.set(L * 0.5 + 0.02, 1.0, z); truckG.add(hl); }
-    truckG.visible = false; scene.add(truckG);
-    flashers.push(t => { const on = Math.floor(t * 4) % 2; beacon.visible = bglow.visible = !!on; });
-  }
 
   let shootT = 4;
   function update(t, dt) {
     flashers.forEach(f => f(t));
-    const tr = World.truckState(t);
-    truckG.visible = !!tr;
-    if (tr) { truckG.position.copy(P3(tr.x, tr.y, 0)); truckG.rotation.y = -Math.atan2(tr.dy, tr.dx); }
-    World.cones.forEach((c, i) => { const m = coneMeshes[i]; m.position.copy(P3(c.x, c.y, c.h)); m.rotation.set(c.rx, 0, c.rz); });
     // yapraklar kameranın etrafında döner durur
     const cx = camera.position.x, cz = camera.position.z, now = performance.now() / 1000;
     for (let i = 0; i < PETALS; i++) {

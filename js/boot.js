@@ -8,7 +8,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 window.THREE = THREE;
 window.PP = { EffectComposer, RenderPass, UnrealBloomPass, OutputPass };
 
-const VERSION = '11';
+const VERSION = '13';
 const FILES = ['audio', 'physics', 'track', 'scene3d', 'car3d', 'room', 'game', 'main'];
 try {
   for (const f of FILES) {

@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Russo+One&family=Rubik:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -30,6 +30,8 @@
         <label for="name">İsmin</label>
         <input id="name" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Sürücü adı">
         <div class="lbl">Araba rengi</div><div id="colors" class="row"></div>
+        <label for="num">Numara ve plaka rengi</label>
+        <div class="row numrow"><input id="num" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="7" aria-label="Araç numarası, 0 ile 99 arası"><div id="plates" class="row"></div></div>
         <div class="lbl">Kask rengi</div><div id="helmets" class="row"></div>
         <div class="lbl">Kask deseni</div><div id="patterns" class="row"></div>
         <div class="lbl">Korna <small>(tıkla, dinle)</small></div><div id="horns" class="row"></div>
@@ -113,6 +115,6 @@ addEventListener('error', e => { const l = document.getElementById('loading'); i
 } }
 </script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script type="module" src="js/boot.js?v=11"></script>
+<script type="module" src="js/boot.js?v=13"></script>
 </body>
 </html>

@@ -1,26 +1,43 @@
 'use strict';
-// Pistin geometrisi ve engellerin mantığı (fizik "piksel" biriminde, 3D'de S ile küçültülür).
+// Pistin geometrisi ve pervanelerin mantığı (fizik "piksel" biriminde, 3D'de S ile küçültülür).
 const S = 0.05;          // 1 piksel = 0.05 3D birimi
 const HW = 100;          // yolun yarı genişliği
-const WORLD = { w: 3300, h: 2300 };
+
+// "Gece Halkası": gerçek yarış kart pistleri tarzında karma bir pist (uzun düzlük sonu firkete,
+// hızlı S'ler, şikan, karusel, çift tepe noktalı viraj). Start çizgisinden başlar, saat yönünün tersine döner.
+// ['S', uzunluk] düzlük, ['L' | 'R', yarıçap, derece] sola / sağa viraj.
+const CMDS = /*CMDS*/[['S', 1100], ['L', 170, 180], ['S', 850], ['R', 190, 180], ['S', 150], ['L', 300, 40], ['R', 300, 80], ['L', 300, 40], ['S', 200], ['L', 240, 90], ['S', 400], ['R', 180, 40], ['L', 180, 80], ['R', 180, 40], ['S', 500], ['L', 220, 90], ['S', 650], ['R', 160, 35], ['L', 160, 70], ['R', 160, 35], ['S', 300], ['L', 220, 90], ['S', 600], ['R', 220, 90], ['S', 900], ['R', 260, 180], ['S', 620], ['L', 170, 90], ['S', 120], ['L', 170, 90], ['S', 1020], ['R', 230, 90], ['S', 150], ['L', 230, 90], ['S', 200], ['L', 280, 90], ['S', 1432.81], ['L', 220, 90], ['S', 1250], ['R', 180, 180], ['S', 900], ['L', 170, 180], ['S', 250], ['R', 200, 90], ['S', 60], ['L', 200, 90], ['S', 1385.74]]/*END*/;
 
 const TR = (() => {
-  const P = [[800, 1900], [1600, 1950], [2400, 1900], [2900, 1650], [3000, 1250], [2750, 1000], [2300, 1100], [1950, 1350],
-    [1600, 1300], [1500, 1000], [1800, 750], [2400, 700], [2850, 550], [2850, 300], [2300, 220], [1500, 250],
-    [800, 300], [400, 550], [330, 1000], [500, 1400], [450, 1750]];
-  const raw = [], n0 = P.length;
-  for (let i = 0; i < n0; i++) {
-    const p0 = P[(i - 1 + n0) % n0], p1 = P[i], p2 = P[(i + 1) % n0], p3 = P[(i + 2) % n0];
-    for (let s = 0; s < 40; s++) {
-      const t = s / 40, t2 = t * t, t3 = t2 * t;
-      const f = (a, b, c, d) => 0.5 * ((2 * b) + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
-      raw.push([f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])]);
+  const D2R = Math.PI / 180, raw = [];
+  let x = 0, y = 0, th = 0;
+  for (const [c, a, b] of CMDS) {
+    if (c === 'S') {
+      const k = Math.max(1, Math.round(a / 10)), d = a / k;
+      for (let i = 0; i < k; i++) { raw.push([x, y]); x += Math.cos(th) * d; y += Math.sin(th) * d; }
+    } else {
+      const sg = c === 'L' ? -1 : 1, ang = b * D2R, k = Math.max(2, Math.round(a * ang / 10)), da = ang / k * sg, ch = 2 * a * Math.sin(Math.abs(da) / 2);
+      for (let i = 0; i < k; i++) { raw.push([x, y]); th += da / 2; x += Math.cos(th) * ch; y += Math.sin(th) * ch; th += da / 2; }
     }
   }
+  // kapanıştaki küsurat hatasını yay, köşe girişlerini yumuşat, dünyaya yerleştir
+  const m = raw.length;
+  for (let i = 0; i < m; i++) { raw[i][0] -= x * i / m; raw[i][1] -= y * i / m; }
+  let sm = raw;
+  for (let pass = 0; pass < 2; pass++) {
+    const src = sm;
+    sm = src.map((_, i) => { let sx = 0, sy = 0; for (let k = -4; k <= 4; k++) { const p = src[(i + k + m) % m]; sx += p[0]; sy += p[1]; } return [sx / 9, sy / 9]; });
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of sm) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); }
+  const PAD = 450;
+  for (const p of sm) { p[0] += PAD - minX; p[1] += PAD - minY; }
+  const world = { w: maxX - minX + 2 * PAD, h: maxY - minY + 2 * PAD };
+
   const step = 10, xs = [], ys = [];
   let carry = 0;
-  for (let i = 0; i < raw.length; i++) {
-    const a = raw[i], b = raw[(i + 1) % raw.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  for (let i = 0; i < m; i++) {
+    const a = sm[i], b = sm[(i + 1) % m], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
     let d = carry;
     while (d < L) { xs.push(a[0] + (b[0] - a[0]) * d / L); ys.push(a[1] + (b[1] - a[1]) * d / L); d += step; }
     carry = d - L;
@@ -47,92 +64,53 @@ const TR = (() => {
   }
   // yolun sol tarafına doğru normal
   const nrm = i => [-Math.sin(ang[i]), Math.cos(ang[i])];
-  return { x: X, y: Y, n, step, ang, nearest, nearestIdx, nrm };
+  return { x: X, y: Y, n, step, ang, nearest, nearestIdx, nrm, world };
 })();
+const WORLD = TR.world;
 
 function rng(seed) {
   return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 }
 const wrapIdx = d => { const N = TR.n; if (d < -N / 2) d += N; else if (d > N / 2) d -= N; return d; };
 
+// Dönen pervaneler: kanada değen kart paramparça olur. Açı yarış saatinden hesaplanır,
+// bu yüzden herkesin ekranında aynı anda aynı yerdedir.
+// [pist oranı (0..1), yan kayma (+ sol, - sağ; yol kenarı = ±HW), kanat boyu, kanat sayısı, tur/sn (işaret = yön)]
+const FAN_DEFS = /*FANS*/[
+  [0.034, 108, 100, 3, 0.7],        // ana düzlük sonu, firketeden önce (dış kenar)
+  [0.094, 0, 30, 4, 1.2],           // iki firkete arası: ortada yol ayıran küçük pervane
+  [0.265, 108, 100, 3, -0.7],       // sağ taraf şikanından sonra (sol kenar)
+  [0.308, 108, 58, 3, 0.8], [0.308, -108, 58, 3, -0.8],   // üst düzlük: tek sıra geçilen kapı
+  [0.4246, 108, 95, 3, 0.7], [0.4406, -108, 95, 3, -0.7], // karuselden önce slalom
+  [0.573, 0, 78, 2, 0.22],          // uzun iç düzlük: ortada ağır dönen dev kol
+  [0.696, 108, 100, 3, 0.7],        // sol kenar düzlüğü
+  [0.774, 0, 30, 4, -1.2],          // alt iç bölüm: yol ayıran
+  [0.849, -108, 100, 3, -0.7],      // son firketeler arası
+]/*ENDFANS*/;
 const World = (() => {
-  // Kavşaktan geçen kamyon
-  const ti = TR.nearestIdx(2400, 1900);
-  const [tnx, tny] = TR.nrm(ti);
-  const truck = { i: ti, cx: TR.x[ti], cy: TR.y[ti], nx: tnx, ny: tny, L: HW + 330, len: 170, wid: 64, P: 16, T0: 9, DUR: 5.5 };
-  function truckState(t) {
-    const u = t - truck.T0;
-    if (u < 0) return null;
-    const cyc = Math.floor(u / truck.P), ph = u - cyc * truck.P;
-    if (ph > truck.DUR) return null;
-    const dir = cyc % 2 ? 1 : -1, f = ph / truck.DUR;
-    const s = dir * (truck.L - 2 * truck.L * f);
-    return { x: truck.cx + truck.nx * s, y: truck.cy + truck.ny * s, dx: -dir * truck.nx, dy: -dir * truck.ny, s, speed: 2 * truck.L / truck.DUR, onRoad: Math.abs(s) < HW + truck.len / 2 + 20 };
-  }
-  function truckHit(t, x, y, r) {
-    const tr = truckState(t);
-    if (!tr) return null;
-    const rx = x - tr.x, ry = y - tr.y;
-    const along = rx * tr.dx + ry * tr.dy, side = -rx * tr.dy + ry * tr.dx;
-    if (Math.abs(along) < tr.len / 2 + r && Math.abs(side) < tr.wid / 2 + r) return tr;
+  const fans = FAN_DEFS.map(([f, off, R, blades, tps], k) => {
+    const i = Math.round(f * TR.n) % TR.n, [nx, ny] = TR.nrm(i);
+    return { i, x: TR.x[i] + nx * off, y: TR.y[i] + ny * off, off, R, blades, w: tps * Math.PI * 2, ph: k * 1.3, hub: 13 };
+  });
+  const fanAngle = (f, t) => f.ph + f.w * t;
+  // r yarıçaplı bir daire kanada ya da göbeğe değiyor mu? Değiyorsa kanadın o noktadaki hızını da verir.
+  function fanHit(t, x, y, r) {
+    for (const f of fans) {
+      const rx = x - f.x, ry = y - f.y, d2 = rx * rx + ry * ry, lim = f.R + r + 6;
+      if (d2 > lim * lim) continue;
+      const d = Math.sqrt(d2) || 1;
+      let hit = d < f.hub + r;
+      if (!hit) {
+        const a0 = fanAngle(f, t);
+        for (let b = 0; b < f.blades; b++) {
+          const a = a0 + b * Math.PI * 2 / f.blades, bx = Math.cos(a), by = Math.sin(a);
+          const along = Math.max(0, Math.min(f.R, rx * bx + ry * by)), px = rx - bx * along, py = ry - by * along;
+          if (px * px + py * py < (r + 6) * (r + 6)) { hit = true; break; }
+        }
+      }
+      if (hit) return { f, nx: rx / d, ny: ry / d, vx: -f.w * ry, vy: f.w * rx };
+    }
     return null;
   }
-
-  // Atlama rampası
-  const ri = TR.nearestIdx(1750, 240), RLEN = 7, RH = 26;
-  function rampH(x, y, nr) {
-    const d = wrapIdx(nr.i + nr.t - ri);
-    if (d < 0 || d > RLEN || nr.d > HW - 5) return -1;
-    return d / RLEN * RH;
-  }
-
-  // Patlak yangın musluğu
-  const hi = TR.nearestIdx(2960, 1300);
-  let [hnx, hny] = TR.nrm(hi);
-  if ((TR.x[hi] - 1650) * hnx + (TR.y[hi] - 1150) * hny < 0) { hnx = -hnx; hny = -hny; }
-  const hydrant = { x: TR.x[hi] + hnx * (HW + 30), y: TR.y[hi] + hny * (HW + 30), jx: TR.x[hi] + hnx * HW * 0.25, jy: TR.y[hi] + hny * HW * 0.25, r: 75, nx: hnx, ny: hny };
-  const hydOn = t => (((t + 1.5) % 7) + 7) % 7 < 2.6;
-
-  // Yanan variller (yolun içinde, kenara yakın)
-  const barrels = [[1500, 1000, 46], [500, 1400, -46], [2750, 1000, 46], [900, 300, -46]].map(([x, y, off]) => {
-    const i = TR.nearestIdx(x, y), [nx, ny] = TR.nrm(i);
-    return { x: TR.x[i] + nx * off, y: TR.y[i] + ny * off, r: 17 };
-  });
-
-  // Polis barikatı ve koniler
-  const pi = TR.nearestIdx(2150, 720);
-  const [pnx, pny] = TR.nrm(pi);
-  const police = { x: TR.x[pi] + pnx * 68, y: TR.y[pi] + pny * 68, a: TR.ang[pi] + 0.25, len: 92, wid: 44 };
-  const coneHome = [];
-  for (let k = 0; k < 9; k++) {
-    const j = (pi - 16 + k * 4 + TR.n) % TR.n, [nx, ny] = TR.nrm(j);
-    const off = 40 - k * 6 + (k % 2) * 8;
-    coneHome.push({ x: TR.x[j] + nx * off, y: TR.y[j] + ny * off });
-  }
-  const cones = coneHome.map(c => ({ hx: c.x, hy: c.y, x: c.x, y: c.y, h: 0, vx: 0, vy: 0, vh: 0, rx: 0, rz: 0, sx: 0, sz: 0, t: 0 }));
-  function stepCones(dt) {
-    for (const c of cones) {
-      if (c.h > 0 || c.vh > 0 || Math.abs(c.vx) + Math.abs(c.vy) > 1) {
-        c.vh -= 1400 * dt; c.h += c.vh * dt; c.x += c.vx * dt; c.y += c.vy * dt;
-        c.rx += c.sx * dt; c.rz += c.sz * dt;
-        if (c.h <= 0) { c.h = 0; c.vh = Math.abs(c.vh) > 120 ? -c.vh * 0.35 : 0; c.vx *= 0.8; c.vy *= 0.8; c.sx *= 0.7; c.sz *= 0.7; if (Math.abs(c.vx) + Math.abs(c.vy) < 8) { c.vx = c.vy = 0; c.sx = c.sz = 0; } }
-      }
-      c.t += dt;
-      if (c.t > 14 && (c.x !== c.hx || c.y !== c.hy)) Object.assign(c, { x: c.hx, y: c.hy, h: 0, vx: 0, vy: 0, vh: 0, rx: 0, rz: 0, sx: 0, sz: 0, t: 0 });
-    }
-  }
-  function hitCones(k) {
-    let n = 0;
-    for (const c of cones) {
-      if (c.h > 20) continue;
-      const dx = c.x - k.x, dy = c.y - k.y;
-      if (dx * dx + dy * dy < 24 * 24) {
-        const sp = Math.hypot(k.vx, k.vy);
-        c.vx = k.vx * 1.2 + dx * 3; c.vy = k.vy * 1.2 + dy * 3; c.vh = 300 + sp * 0.8; c.h = 1;
-        c.sx = (Math.random() - 0.5) * 20; c.sz = (Math.random() - 0.5) * 20; c.t = 0; n++;
-      }
-    }
-    return n;
-  }
-  return { truck, truckState, truckHit, ri, RLEN, RH, rampH, hydrant, hydOn, barrels, police, cones, stepCones, hitCones };
+  return { fans, fanAngle, fanHit };
 })();

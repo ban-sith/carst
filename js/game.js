@@ -1,5 +1,5 @@
 'use strict';
-// Yarış: kart fiziği, kazalar ve dağılma, balçık, engeller, ağ ve kamera.
+// Yarış: kart fiziği, kazalar ve dağılma, balçık, pervaneler, ağ ve kamera.
 const Game = (() => {
   const $ = id => document.getElementById(id);
   const { scene, camera } = City;
@@ -7,7 +7,7 @@ const Game = (() => {
   const IS_TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
   const COOL = 2.0, MAXS = Phys.VMAX;
   const TAUNTS = ['OHA!', 'Kör müsün?!', 'Ehliyet nerden?', 'Arkadan daldı!', 'Sigortan var mı?', 'Fren nerde?!'];
-  const ONO = ['GÜM!', 'ÇAT!', 'BAM!', 'DAN!', 'PAT!'];
+  const ONO = ['GÜM!', 'ÇAT!', 'BAM!', 'DAN!', 'PAT!'], CHOP = ['VIJT!', 'ŞRAK!', 'KIYMA!', 'HAŞAT!'];
   const pick = a => a[(Math.random() * a.length) | 0];
   const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
   const angd = (to, from) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
@@ -22,10 +22,10 @@ const Game = (() => {
   const camA = { a: 0 };
 
   const DEMO = [
-    { name: 'Hurdacı', color: '#ff2e63', helmet: '#2b2e3b', pattern: 'alev', horn: 'dut' },
-    { name: 'Turbo', color: '#00e5ff', helmet: '#f2f2f2', pattern: 'simsek', horn: 'dut' },
-    { name: 'Gece', color: '#b14cff', helmet: '#ffe156', pattern: 'dama', horn: 'dut' },
-  ];
+    { name: 'Hurdacı', color: '#ff2e63', helmet: '#2b2e3b', pattern: 'alev', horn: 'dut', num: 7, plate: 'sari' },
+    { name: 'Turbo', color: '#00e5ff', helmet: '#f2f2f2', pattern: 'simsek', horn: 'dut', num: 34, plate: 'beyaz' },
+    { name: 'Gece', color: '#b14cff', helmet: '#ffe156', pattern: 'dama', horn: 'dut', num: 61, plate: 'siyah' },
+  ].map(sanitizeProfile);
   const demos = DEMO.map((p, i) => ({ p, car: Cars.make('demo' + i, p), pa: 0, steer: 0 }));
   demos[0].car.setDamage(5);
   demos[2].car.setDamage(2);
@@ -41,7 +41,7 @@ const Game = (() => {
       id, profile, car, x: TR.x[i] + nx * off, y: TR.y[i] + ny * off, a, vx: 0, vy: 0, w: 0, steer: 0, h: 0, vh: 0,
       pitch: 0, roll: 0, vis: 0, lean: 0, slip: 0, load: 0, gas: 0, brake: 0, edge: false, sliding: false,
       prog: i - N, lastIdx: i, lapDone: -1, done: false, time: 0,
-      slowT: 0, fireT: 0, cool: 0, crashT: 0, invT: 0, onRamp: false, dmg: 0, wallHits: 0, hitsTaken: 0,
+      slowT: 0, cool: 0, crashT: 0, invT: 0, dmg: 0, wallHits: 0, hitsTaken: 0,
       bumpCd: 0, wallCd: 0, rearCd: 0, skidT: 0, smokeT: 0, sparkT: 0, rumbleT: 0, rank: slot + 1, hornT: 0, flags: 0,
     };
   }
@@ -100,7 +100,7 @@ const Game = (() => {
     document.body.classList.remove('racing', 'touch');
     $('slime').classList.remove('on'); $('impact').classList.remove('on'); $('ono').classList.remove('on'); $('game').classList.remove('impact');
     $('lines').style.opacity = 0; linesOp = 0;
-    Snd.engine(false, 0, 0); Snd.squeal(0);
+    Snd.engine(false, 0, 0); Snd.squeal(0); Snd.fan(0, 1);
     City.setStartLights(0);
     banner('');
   }
@@ -173,11 +173,10 @@ const Game = (() => {
   }
 
   // ---------- Kendi kartım ----------
-  const hyd = World.hydrant;
   function stepMe(dt) {
     const k = me; if (!k) return;
     const live = phase === 'race', T = Math.max(0, raceT);
-    k.cool = Math.max(0, k.cool - dt); k.slowT = Math.max(0, k.slowT - dt); k.fireT = Math.max(0, k.fireT - dt);
+    k.cool = Math.max(0, k.cool - dt); k.slowT = Math.max(0, k.slowT - dt);
     k.invT = Math.max(0, k.invT - dt); k.bumpCd -= dt; k.wallCd -= dt; k.rearCd -= dt; k.hornT -= dt;
     if (k.crashT > 0) { stepCrash(k, dt, live); return; }
 
@@ -187,9 +186,8 @@ const Game = (() => {
     const gas = drive ? gasKey : 0, brake = drive ? brakeKey : 0, fire = drive && !!(keys.fire || tkeys.fire);
     k.gas = phase === 'countdown' ? gasKey : gas; k.brake = brake;
     const n = 1 + remotes.size, comeback = n > 1 ? 1 + 0.08 * (k.rank - 1) / (n - 1) : 1;
-    const vmax = MAXS * comeback * (k.slowT > 0 ? 0.6 : 1) * (k.fireT > 0 ? 1.1 : 1);
-    const air = k.h > 0.5 && !k.onRamp;
-    const wet = World.hydOn(T) && near(k, hyd.jx, hyd.jy, hyd.r * 1.5);
+    const vmax = MAXS * comeback * (k.slowT > 0 ? 0.6 : 1);
+    const air = k.h > 0.5;
     if (!live && !k.done) {
       // start ışıklarını beklerken: sadece direksiyon oynar
       k.vx = k.vy = k.w = 0;
@@ -198,64 +196,33 @@ const Game = (() => {
       Phys.air(k, dt); k.slip = 0; k.lean *= Math.exp(-6 * dt);
     } else {
       const out = Phys.step(k, { gas, brake: brake || (k.done && Math.hypot(k.vx, k.vy) > 25 ? 1 : 0), steer: steerKey, drag: k.slowT > 0 ? 0.5 : 0 }, dt,
-        { grip: (wet ? 0.5 : 1) * (k.edge ? 0.94 : 1), vmax });
+        { grip: k.edge ? 0.94 : 1, vmax });
       k.slip = out.slipR; k.lean += (out.latG - k.lean) * Math.min(1, dt * 10); k.vis = clamp(out.delta / 0.5, -1, 1);
     }
     const c = Math.cos(k.a), s = Math.sin(k.a), fwd = k.vx * c + k.vy * s;
 
-    // dikey: rampa, uçuş, iniş
+    // dikey: bir çarpmayla havalandıysa iniş
     const nr0 = TR.nearest(k.x, k.y);
     k.edge = nr0.d > 66;
-    const gh = World.rampH(k.x, k.y, nr0);
-    if (gh >= 0 && k.h <= gh + 2) {
-      k.h = gh; k.vh = 0; k.onRamp = true; k.pitch = 0.34;
-    } else {
-      if (k.onRamp) {
-        k.onRamp = false;
-        if (fwd > 120) { k.vh = fwd * 0.9; Snd.play('whoosh', 0.7); if (fwd > 330) tag('UÇUŞ!'); }
+    if (k.h > 0 || k.vh > 0) {
+      k.vh -= 1500 * dt; k.h += k.vh * dt;
+      k.pitch = clamp(k.vh / 1400, -0.35, 0.35);
+      if (k.h <= 0) {
+        k.h = 0; k.vh = 0; k.pitch = 0; k.roll = 0;
+        Snd.play('land'); Fx.sparks(v3(k, 3), 14); shake = Math.max(shake, 0.4);
       }
-      if (k.h > 0 || k.vh > 0) {
-        k.vh -= 1500 * dt; k.h += k.vh * dt;
-        k.pitch = clamp(k.vh / 1400, -0.35, 0.35);
-        if (k.h <= 0) {
-          const hard = k.vh < -620;
-          k.h = 0; k.vh = 0; k.pitch = 0; k.roll = 0;
-          Snd.play('land'); Fx.sparks(v3(k, 3), 14); shake = Math.max(shake, 0.4);
-          if (hard && live) { addDamage(k, 1); Fx.ono(v3(k, 50), 'ÇAT!'); }
-        }
-      } else { k.pitch *= Math.exp(-10 * dt); k.roll *= Math.exp(-10 * dt); }
-    }
+    } else { k.pitch *= Math.exp(-10 * dt); k.roll *= Math.exp(-10 * dt); }
 
-    if (live) {
-      // yangın musluğu: havaya fırlatır
-      if (k.h <= 0 && World.hydOn(T) && near(k, hyd.jx, hyd.jy, hyd.r)) {
-        k.vh = 520; k.h = 1;
-        k.vx += (Math.random() - 0.5) * 160; k.vy += (Math.random() - 0.5) * 160; k.w += (Math.random() - 0.5) * 5;
-        Snd.play('splash'); Fx.emit('water', v3(k, 10), 20, { speed: 5, up: 2, size: 0.7, life: 0.9, g: 12 });
-      }
-      // variller
-      for (const b of World.barrels) {
-        const dx = k.x - b.x, dy = k.y - b.y, d = Math.hypot(dx, dy), R = b.r + 16;
-        if (d < R && d > 0.01 && k.h < 30) {
-          const nx = dx / d, ny = dy / d; k.x = b.x + nx * R; k.y = b.y + ny * R;
-          const vn = k.vx * nx + k.vy * ny;
-          if (vn < 0) { k.vx -= nx * vn * 1.4; k.vy -= ny * vn * 1.4; }
-          if (-vn > 340) { crash(k); break; }
-          if (k.wallCd <= 0) {
-            k.wallCd = 0.6; k.fireT = 3.5;
-            if (-vn > 170) addDamage(k, 1);
-            Snd.play('fire'); tag('LASTİKLER YANIYOR!');
-            Fx.emit('fire', P3(b.x, b.y, 30), 14, { speed: 3, up: 2, size: 1, life: 0.7 });
-          }
+    // pervaneler: kanada değen paramparça olur
+    if (live && !k.done && k.h < 40) {
+      const fh = World.fanHit(T, k.x, k.y, 15);
+      if (fh) {
+        if (k.invT > 0) { k.x += fh.nx * 5; k.y += fh.ny * 5; }          // toparlanırken dışarı it
+        else {
+          crash(k, { push: [fh.vx * 0.7 + fh.nx * 170 - k.vx * 0.45, fh.vy * 0.7 + fh.ny * 170 - k.vy * 0.45], up: 440, word: pick(CHOP) });
+          Snd.play('chop');
         }
       }
-      if (World.hitCones(k)) { Snd.play('thud', 0.5); Fx.sparks(v3(k, 10), 5); }
-      // kamyon: en büyük kaza
-      if (k.h < 60 && k.crashT <= 0) {
-        const tr = World.truckHit(T, k.x, k.y, 16);
-        if (tr) crash(k, { push: [tr.dx * tr.speed * 2.4, tr.dy * tr.speed * 2.4], up: 520, word: 'KAMYON!' });
-      }
-      if (k.crashT <= 0) solidBox(k, World.police.x, World.police.y, World.police.a, World.police.len / 2, World.police.wid / 2);
     }
     if (k.crashT <= 0) wall(k, live);
 
@@ -268,7 +235,11 @@ const Game = (() => {
         const dd = Math.sqrt(d2), nx = dx / dd, ny = dy / dd, ov = 34 - dd;
         k.x += nx * ov * 0.6; k.y += ny * ov * 0.6;
         const rel = (k.vx - r.vx) * nx + (k.vy - r.vy) * ny;
-        if (rel < 0) { k.vx -= nx * rel * 1.1; k.vy -= ny * rel * 1.1; }
+        if (rel < 0) {
+          // kim kime vurdu? Vuran hızını korur, vurulan savrulur: birbirinizi pervaneye itebilirsiniz
+          const mine = -(k.vx * nx + k.vy * ny), theirs = r.vx * nx + r.vy * ny, kf = theirs > mine ? 1.7 : 0.55;
+          k.vx -= nx * rel * kf; k.vy -= ny * rel * kf;
+        }
         k.vx += nx * 30; k.vy += ny * 30;
         if (k.bumpCd <= 0) {
           k.bumpCd = 0.5;
@@ -301,23 +272,6 @@ const Game = (() => {
     k.rank = ranking().indexOf(k) + 1;
     if (live && k.rank < prevRank && T > 2) tag('GEÇTİN!');
     prevRank = k.rank;
-  }
-  const near = (k, x, y, r) => (k.x - x) ** 2 + (k.y - y) ** 2 < r * r;
-  function solidBox(k, bx, by, ba, hl, hw) {
-    const c = Math.cos(ba), s = Math.sin(ba), rx = k.x - bx, ry = k.y - by;
-    const lx = rx * c + ry * s, ly = -rx * s + ry * c, R = 16;
-    if (Math.abs(lx) < hl + R && Math.abs(ly) < hw + R && k.h < 40) {
-      const px = hl + R - Math.abs(lx), py = hw + R - Math.abs(ly);
-      let nx, ny;
-      if (px < py) { nx = Math.sign(lx) * c; ny = Math.sign(lx) * s; k.x += nx * px; k.y += ny * px; }
-      else { nx = -Math.sign(ly) * s; ny = Math.sign(ly) * c; k.x += nx * py; k.y += ny * py; }
-      const vn = k.vx * nx + k.vy * ny;
-      if (vn < 0) {
-        k.vx -= nx * vn * 1.4; k.vy -= ny * vn * 1.4;
-        if (-vn > 320 && k.invT <= 0) { k.wallHits++; Snd.play('alarm', 0.7); crash(k); return; }
-        if (k.wallCd <= 0 && -vn > 130) { k.wallCd = 0.6; k.wallHits++; addDamage(k, 1); Fx.ono(v3(k, 50), 'ÇAT!'); Snd.play('alarm', 0.7); shake = Math.max(shake, 0.5); }
-      }
-    }
   }
   function wall(k, live) {
     const nr = TR.nearest(k.x, k.y), lim = HW - 16;
@@ -527,7 +481,7 @@ const Game = (() => {
   }
   function sendState() {
     const k = me, r2 = x => Math.round(x * 100) / 100;
-    const flags = (k.slowT > 0 ? 1 : 0) | (k.done ? 2 : 0) | (k.crashT > 0 ? 4 : 0) | (k.sliding ? 8 : 0) | (k.fireT > 0 ? 16 : 0) | (k.invT > 0 ? 64 : 0);
+    const flags = (k.slowT > 0 ? 1 : 0) | (k.done ? 2 : 0) | (k.crashT > 0 ? 4 : 0) | (k.sliding ? 8 : 0) | (k.invT > 0 ? 64 : 0);
     Room.send({ t: 'st', s: [Math.round(k.x), Math.round(k.y), r2(k.a), Math.round(k.vx), Math.round(k.vy), Math.round(k.prog * 10) / 10, Math.round(k.h), r2(k.pitch), r2(k.roll), flags, k.dmg, k.wallHits, k.hitsTaken, r2(k.vis)] });
   }
 
@@ -586,10 +540,11 @@ const Game = (() => {
     c.strokeStyle = '#ff2e88'; c.lineWidth = 2 * HW + 40; c.globalAlpha = 0.35; c.stroke(); c.globalAlpha = 1;
     c.strokeStyle = '#4a4f8a'; c.lineWidth = 2 * HW; c.stroke();
     c.fillStyle = '#fff'; c.fillRect(TR.x[0] - 20, TR.y[0] - HW, 40, 2 * HW);
-    for (const k of remotes.values()) { c.fillStyle = k.profile.color; c.beginPath(); c.arc(k.x, k.y, 55, 0, 7); c.fill(); }
+    c.fillStyle = '#ff9f1c'; for (const f of World.fans) { c.beginPath(); c.arc(f.x, f.y, 55, 0, 7); c.fill(); }
+    for (const k of remotes.values()) { c.fillStyle = k.profile.color; c.beginPath(); c.arc(k.x, k.y, 90, 0, 7); c.fill(); }
     if (me) {
-      c.fillStyle = '#fff'; c.beginPath(); c.arc(me.x, me.y, 95, 0, 7); c.fill();
-      c.fillStyle = me.profile.color; c.beginPath(); c.arc(me.x, me.y, 70, 0, 7); c.fill();
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(me.x, me.y, 150, 0, 7); c.fill();
+      c.fillStyle = me.profile.color; c.beginPath(); c.arc(me.x, me.y, 112, 0, 7); c.fill();
     }
   }
   const fmt = t => { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); };
@@ -604,12 +559,16 @@ const Game = (() => {
     const f = $('hCoolFill'); f.style.width = (100 * (1 - me.cool / COOL)) + '%'; f.classList.toggle('ready', me.cool <= 0);
   }
   function sounds(dt) {
-    const k = me, sp = Math.hypot(k.vx, k.vy), ground = k.h <= 0.5 || k.onRamp, crashing = k.crashT > 0;
+    const k = me, sp = Math.hypot(k.vx, k.vy), ground = k.h <= 0.5, crashing = k.crashT > 0;
     k.load += ((k.gas ? 1 : 0) - k.load) * Math.min(1, dt * 9);
-    let rpm = clamp(sp / MAXS, 0.04, 1.1);
+    let rpm = Math.max(clamp(sp / MAXS, 0, 1.1), k.load * 0.22);        // kalkışta santrifüj debriyaj kaçırır
     if (phase === 'countdown') rpm = k.load * 0.5;
     else if (!ground && k.gas) rpm = Math.min(1.15, rpm + 0.18);       // havada tekerler boşa döner
     Snd.engine(!crashing, rpm, k.load);
+    // en yakın pervanenin uğultusu
+    let fd = 1e9, ff = null;
+    for (const f of World.fans) { const d = Math.hypot(f.x - k.x, f.y - k.y) - f.R; if (d < fd) { fd = d; ff = f; } }
+    Snd.fan(ff ? clamp(1 - fd / 380, 0, 1) : 0, ff ? ff.blades * Math.abs(ff.w) / 6.283 : 1);
     let sq = 0;
     if (ground && !crashing) {
       sq = clamp((k.slip - 0.95) * 1.4, 0, 1) * clamp((sp - 100) / 150, 0, 1);
@@ -623,11 +582,23 @@ const Game = (() => {
     }
   }
 
+  // menüdeki gösteri kartları pervanelerin yanından dolaşsın
+  function demoOff(fi, off) {
+    let w = 0, t = 0, n = 0;
+    for (const f of World.fans) {
+      const d = Math.abs(wrapIdx(fi - f.i)), k = clamp(1.7 - d / 22, 0, 1);
+      if (k <= 0) continue;
+      w = Math.max(w, k); n++;
+      t += Math.abs(f.off) > 50 ? -Math.sign(f.off) * 52 : (off < 0 ? -1 : 1) * Math.min(72, f.R + 32);
+    }
+    return n ? off + (t / n - off) * w : off;
+  }
+
   // ---------- Döngü ----------
   let last = performance.now();
-  function frame(now) {
-    requestAnimationFrame(frame);
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  function frame(now) { requestAnimationFrame(frame); tick(now); }
+  function tick(now) {
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
     // kaza anı: kısa donma, ardından ağır çekim (sadece kendi kartım ve efektler)
     let ldt = dt;
     if (freeze > 0) { freeze -= dt; ldt = 0; } else if (slowmo > 0) { slowmo -= dt; ldt = dt * 0.3; }
@@ -643,28 +614,23 @@ const Game = (() => {
       if (ldt > 0) stepMe(ldt);
       stepRemotes(dt); stepSlimes(dt); stepBubbles(dt);
       if (me && ldt > 0) kartFx(me, ldt, true);
-      World.stepCones(dt);
       if (me && now - lastSend > 50) { lastSend = now; sendState(); }
       if (Room.isHost) Room.hostTick(now);
-      // kamyon kornası
-      const tr = World.truckState(wt);
-      if (tr && me && Math.abs(tr.s) < HW + 260 && Math.abs(tr.s) > HW + 200 && !frame.honked) { frame.honked = true; Snd.play('truck', volAt(tr.x, tr.y)); }
-      if (!tr) frame.honked = false;
       if (me) {
-        Cars.pose(me.car, { x: me.x, y: me.y, a: me.a, h: me.h, pitch: me.pitch, roll: me.roll, speed: me.vx * Math.cos(me.a) + me.vy * Math.sin(me.a), steer: me.vis, lean: me.lean, slimed: me.slowT > 0, fire: me.fireT > 0, alpha: me.invT > 0 ? 0 : 1, dt: ldt, showLabel: false });
+        Cars.pose(me.car, { x: me.x, y: me.y, a: me.a, h: me.h, pitch: me.pitch, roll: me.roll, speed: me.vx * Math.cos(me.a) + me.vy * Math.sin(me.a), steer: me.vis, lean: me.lean, slimed: me.slowT > 0, fire: false, alpha: me.invT > 0 ? 0 : 1, dt: ldt, showLabel: false });
         cameraRace(dt);
         sounds(dt);
       }
       for (const r of remotes.values()) {
         const sp = r.vx * Math.cos(r.a) + r.vy * Math.sin(r.a);
-        Cars.pose(r.car, { x: r.x, y: r.y, a: r.a, h: r.h, pitch: r.pitch, roll: r.roll, speed: sp, steer: r.steer || 0, lean: (r.steer || 0) * Math.min(1, Math.abs(sp) / MAXS) * 2, slimed: !!(r.flags & 1), fire: !!(r.flags & 16), alpha: r.flags & 64 ? 0 : 1, dt, showLabel: true });
+        Cars.pose(r.car, { x: r.x, y: r.y, a: r.a, h: r.h, pitch: r.pitch, roll: r.roll, speed: sp, steer: r.steer || 0, lean: (r.steer || 0) * Math.min(1, Math.abs(sp) / MAXS) * 2, slimed: !!(r.flags & 1), fire: false, alpha: r.flags & 64 ? 0 : 1, dt, showLabel: true });
       }
       if (now - lastHud > 100) { lastHud = now; hud(); drawMini(); }
     } else {
       attractT += dt; wt = attractT;
       demos.forEach((d, j) => {
         const f = (attractT * (300 + j * 12) / TR.step + j * 26) % TR.n, i = Math.floor(f), i2 = (i + 1) % TR.n, t = f - i;
-        const a = TR.ang[i] + angd(TR.ang[i2], TR.ang[i]) * t, [nx, ny] = TR.nrm(i), off = [-38, 30, -4][j];
+        const a = TR.ang[i] + angd(TR.ang[i2], TR.ang[i]) * t, [nx, ny] = TR.nrm(i), off = demoOff(f, [-38, 30, -4][j]);
         const x = TR.x[i] + (TR.x[i2] - TR.x[i]) * t + nx * off, y = TR.y[i] + (TR.y[i2] - TR.y[i]) * t + ny * off;
         const turn = dt > 0 ? clamp(angd(a, d.pa) / dt / 1.6, -1, 1) : 0; d.pa = a;
         d.steer += (turn - d.steer) * Math.min(1, dt * 6);
@@ -706,5 +672,5 @@ const Game = (() => {
     b.addEventListener('contextmenu', e => e.preventDefault());
   });
 
-  return { get me() { return me; }, _dbg: { stepMe, crash, addDamage, keys }, start, stop, onStates, onFire, onHit, onHorn, onFx, onFin, onLeft, fmt, get racing() { return mode === 'race'; } };
+  return { get me() { return me; }, _dbg: { stepMe, crash, addDamage, keys, tick }, start, stop, onStates, onFire, onHit, onHorn, onFx, onFin, onLeft, fmt, get racing() { return mode === 'race'; } };
 })();

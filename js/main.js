@@ -57,8 +57,10 @@
   $('helmets').innerHTML = COLORS.map(sw).join('');
   $('patterns').innerHTML = PATTERNS.map(([id, n]) => `<button class="chip" data-v="${id}">${n}</button>`).join('');
   $('horns').innerHTML = Snd.HORNS.map(([id, n]) => `<button class="chip" data-v="${id}">${n}</button>`).join('');
+  $('plates').innerHTML = PLATES.map(([id, n, bg]) => `<button class="sw" data-v="${id}" style="background:${bg}" aria-label="Plaka ${n}" title="${n}"></button>`).join('');
   $('name').value = prof.name;
-  const FIELDS = [['colors', 'color'], ['helmets', 'helmet'], ['patterns', 'pattern'], ['horns', 'horn']];
+  $('num').value = prof.num;
+  const FIELDS = [['colors', 'color'], ['helmets', 'helmet'], ['patterns', 'pattern'], ['horns', 'horn'], ['plates', 'plate']];
   function mark() {
     FIELDS.forEach(([el, key]) => $(el).querySelectorAll('button').forEach(b => { const on = b.dataset.v === prof[key]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }));
   }
@@ -69,6 +71,12 @@
     if (key === 'horn') Snd.horn(prof.horn); else Snd.play('click');
   }));
   $('name').addEventListener('input', () => { prof.name = $('name').value.slice(0, 12); saveProf(); $('menuMsg').textContent = ''; });
+  $('num').addEventListener('input', () => {
+    const v = $('num').value.replace(/\D/g, '').slice(0, 2);
+    if (v !== $('num').value) $('num').value = v;
+    if (v !== '') { prof.num = +v; saveProf(); }
+  });
+  $('num').addEventListener('blur', () => { $('num').value = prof.num; });
   mark();
 
   (function loop(now) {
