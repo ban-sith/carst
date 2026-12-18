@@ -29,6 +29,8 @@ const Game = (() => {
   const demos = DEMO.map((p, i) => ({ p, car: Cars.make('demo' + i, p), pa: 0, steer: 0 }));
   demos[0].car.setDamage(5);
   demos[2].car.setDamage(2);
+  [[0.9, 0.1, 0, 4, 21], [0.2, -0.6, 0, 1, 77], [0.3, -0.6, 4, 0, 140], [-1, 0.2, 0, 3, 9], [0.1, 0.6, 1, 0, 200], [0, 0.6, 2, 0, 33], [0.1, 0.6, 3, 0, 60]].forEach(([x, z, ty, ci, sd]) => Cars.scar(demos[0].car, x, z, ty, parseInt(COLORS[ci].slice(1), 16), sd));
+  [[0.2, 0.6, 0, 0, 50], [-1, -0.2, 0, 5, 91], [0.9, -0.2, 1, 0, 18]].forEach(([x, z, ty, ci, sd]) => Cars.scar(demos[2].car, x, z, ty, parseInt(COLORS[ci].slice(1), 16), sd));
 
   // ---------- Kart ----------
   function makeKart(id, profile, slot, isMe) {
@@ -153,6 +155,15 @@ const Game = (() => {
   }
 
   // ---------- Hasar ve kaza ----------
+  // Her darbe kartta iz bırakır. İz, kartın sahibinin ekranında oluşur ve herkese bildirilir: herkes aynı kartı görür.
+  // type: 0 vuranın boyası, 1 çizik, 2 pervane kesiği, 3 yanık, 4 bariyerin lastik izi. (wx, wy): darbenin pistteki yeri
+  function scarMe(k, wx, wy, type, color) {
+    if (k !== me) return;
+    const l = loc(k, wx - k.x, wy - k.y), lx = clamp(l[0] * S, -1.2, 1.4), lz = clamp(l[1] * S, -0.8, 0.8), seed = (Math.random() * 256) | 0, ci = Math.max(0, COLORS.indexOf(color));
+    Cars.scar(k.car, lx, lz, type, parseInt(COLORS[ci].slice(1), 16), seed);
+    const b36 = (x, w) => ('0' + Math.round(x).toString(36)).slice(-w);
+    Room.send({ t: 'fx', k: 'scar', v: b36((lx + 2) * 100, 2) + b36((lz + 2) * 100, 2) + type + ci + b36(seed, 2) });
+  }
   const DENT_ONO = ['EZİK!', 'GONK!', 'TOK!', 'PAT!', 'YAMUK!'];
   function addDamage(k, n, quiet, dir) {
     const vel = new THREE.Vector3(k.vx * S, 0, k.vy * S);
@@ -297,6 +308,8 @@ const Game = (() => {
       if (fh) {
         if (k.invT > 0) { k.x += fh.nx * 5; k.y += fh.ny * 5; }          // toparlanırken dışarı it
         else {
+          // pervanenin değdiği yerde kesik ve yanık kalır
+          scarMe(k, k.x - fh.nx * 14, k.y - fh.ny * 14, 3); scarMe(k, k.x - fh.nx * 14, k.y - fh.ny * 14, 2);
           crash(k, { push: [fh.vx * 0.7 + fh.nx * 170 - k.vx * 0.45, fh.vy * 0.7 + fh.ny * 170 - k.vy * 0.45], up: 440, word: pick(CHOP), dir: loc(k, -fh.nx, -fh.ny) });
           Snd.play('chop');
         }
@@ -334,6 +347,8 @@ const Game = (() => {
           k.rearCd = 2.5;
           Room.send({ t: 'fx', k: 'rear', v: r.id + '|' + ((Math.random() * TAUNTS.length) | 0) });
         }
+        // karşıdakinin boyası temas yerinde kalır; sert vuruşta çizik de olur
+        if (-rel > 35) { scarMe(k, hit.cx, hit.cy, 0, r.profile.color); if (-rel > 150) scarMe(k, hit.cx, hit.cy, 1); }
         if (-rel > 330) { crash(k, { dir: loc(k, -nx, -ny) }); break; }
         if (-rel > 180) { addDamage(k, 1, false, loc(k, -nx, -ny)); cp.y += 2; Fx.ono(cp, 'ÇAT!'); shake = Math.max(shake, 0.5); }
         else if (-rel > 55 && Cars.dent(k.car, loc(k, -nx, -ny))) { Snd.play('crunch', 0.55); cp.y += 2; Fx.ono(cp, pick(DENT_ONO)); shake = Math.max(shake, 0.3); }
@@ -386,9 +401,11 @@ const Game = (() => {
     if (!live || k.crashT > 0) return;
     const cp = P3(k.x + nx * 18, k.y + ny * 18, 12);
     if (k.drift) { k.driftQ = 0; k.driftTier = 0; }                  // duvara değen turbo alamaz
-    if (vn > 300 && k.invT <= 0) { k.wallHits++; crash(k, { dir: loc(k, nx, ny) }); return; }
+    if (vn > 300 && k.invT <= 0) { k.wallHits++; scarMe(k, k.x + nx * 14, k.y + ny * 14, 4); scarMe(k, k.x + nx * 14, k.y + ny * 14, 1); crash(k, { dir: loc(k, nx, ny) }); return; }
     if (vn > 90 && k.wallCd <= 0) {
       k.wallCd = 0.5; k.wallHits++;
+      // bariyerin lastiği değdiği yanda siyah iz bırakır
+      scarMe(k, k.x + nx * 14, k.y + ny * 14, 4); if (vn > 170) scarMe(k, k.x + nx * 14, k.y + ny * 14, 1);
       if (k.drift) endDrift(k, false);
       // lastik bariyer kartı yola doğru çevirir
       const sg = tan >= 0 ? 1 : -1, ta = Math.atan2(sg * nx - ny * 0.25, -sg * ny - nx * 0.25);
@@ -401,6 +418,7 @@ const Game = (() => {
       Fx.sparks(cp, 1);
       k.scr = (k.scr || 0) - 1;
       if (k.scr <= 0) { k.scr = 7; Snd.play('scrape', 0.6); }
+      if ((k.rubN = (k.rubN || 0) + 1) % 40 === 0) scarMe(k, k.x + nx * 14, k.y + ny * 14, 4);
     }
   }
   function progress(k, live) {
@@ -621,6 +639,12 @@ const Game = (() => {
     r.hornT = 0.8; Snd.horn(r.profile.horn, volAt(r.x, r.y) * 0.8);
   }
   function onFx(m) {
+    if (m.k === 'scar') {
+      if (mode !== 'race' || (me && m.id === me.id)) return;
+      const r = remotes.get(m.id), v = String(m.v), n2 = (a, b) => parseInt(v.slice(a, b), 36) || 0;
+      if (r) Cars.scar(r.car, clamp(n2(0, 2) / 100 - 2, -1.2, 1.4), clamp(n2(2, 4) / 100 - 2, -0.8, 0.8), Math.min(4, n2(4, 5)), parseInt(COLORS[n2(5, 6) % COLORS.length].slice(1), 16), n2(6, 8) & 255);
+      return;
+    }
     if (mode !== 'race' || m.k !== 'rear') return;
     const [vid, ti] = String(m.v).split('|');
     const victim = vid === (me && me.id) ? me : remotes.get(vid);

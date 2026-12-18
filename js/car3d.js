@@ -227,13 +227,102 @@ const Cars = (() => {
     const deform = bend.map(({ k, m }) => ({ k, m, p0: m.position.clone(), r0: m.rotation.clone(), rx: R() * 2 - 1, ry: R() * 2 - 1, rz: R() * 2 - 1 }));
     const camberW = (R() * 4) | 0, toeW = (camberW + 1 + ((R() * 3) | 0)) % 4;
 
+    const sg = new THREE.BufferGeometry(), si = [];
+    sg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SCAR_N * 12), 3)); sg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(SCAR_N * 12), 3)); sg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(SCAR_N * 8), 2));
+    for (let q = 0; q < SCAR_N; q++) si.push(q * 4, q * 4 + 1, q * 4 + 2, q * 4, q * 4 + 2, q * 4 + 3);
+    sg.setIndex(si); sg.setDrawRange(0, 0); sg.boundingSphere = new THREE.Sphere(new THREE.Vector3(0.1, 0.3, 0), 1.9);
+    const scarMesh = new THREE.Mesh(sg, SCAR_M); scarMesh.visible = false; scarMesh.renderOrder = 1; kart.add(scarMesh);
     (target || scene).add(root);
     const limbs = [armL, armR, legL, legR].map(m => ({ m, r0: m.rotation.clone() }));
     const car = { id, root, tilt, kart, driver, dpiv, limbs, shadow, under, pieces, wheels, slime, label, sw, helmetLean, deform, camberW, toeW, paint: PAINT,
-      dmg: 0, mask: 0, dents: 0, detached: {}, exploded: false, spin: 0, tum: 0, tdir: R() < 0.5 ? -1 : 1, limp: false, inks: [], inkOn: true, boing: 0, disc, heat: 0, heatShown: 0, pSp: 0 };
+      dmg: 0, mask: 0, dents: 0, detached: {}, exploded: false, spin: 0, tum: 0, tdir: R() < 0.5 ? -1 : 1, limp: false, inks: [], inkOn: true, boing: 0, disc, heat: 0, heatShown: 0, pSp: 0, scars: [], scarMesh, scarMask: -1, scarQ: 0 };
     root.traverse(o => { if (o.userData.ink) car.inks.push(o); });
     car.setDamage = d => setDamage(car, d);
     return car;
+  }
+
+  // ---------- İzler: her darbe kartın üstünde kendi izini bırakır ----------
+  // Vuranın boyası, çizik, pervane kesiği ve yanığı, bariyerin lastik izi. İz tam darbenin geldiği yerde, o parçanın
+  // üstünde durur: parça eğilince onunla eğilir, koparsa onunla gider. Yarış sonunda iki kart asla aynı görünmez.
+  // Kart başına tek çizim; izsiz kartta hiç çizim yok.
+  const SCAR_N = 24, SCAR_PARTS = ['nose', 'fbumper', 'podL', 'podR', 'rbumper', 'seat'];
+  const SCAR_TEX = canvasTex(512, 64, c => {
+    const R = rng(4242);
+    const cell = (k, f) => { c.save(); c.beginPath(); c.rect(k * 64 + 2, 2, 60, 60); c.clip(); c.translate(k * 64, 0); f(); c.restore(); };
+    // 0-1 boya lekesi (beyaz çizilir: rengi vuran karttan gelir)
+    for (let k = 0; k < 2; k++) cell(k, () => {
+      c.fillStyle = '#fff';
+      for (let i = 0; i < 9; i++) { const y = 10 + R() * 44, x = 6 + R() * 18, w = 18 + R() * 30, h = 3 + R() * 7; c.globalAlpha = 0.75 + R() * 0.25; c.beginPath(); c.roundRect(x, y - h / 2, Math.min(w, 58 - x), h, h / 2); c.fill(); }
+      c.globalAlpha = 0.95; c.beginPath(); c.ellipse(22 + R() * 16, 32, 13, 9, 0, 0, 7); c.fill();
+    });
+    // 2-3 çizik
+    for (let k = 2; k < 4; k++) cell(k, () => {
+      c.strokeStyle = '#fff'; c.lineCap = 'round';
+      for (let i = 0; i < 6; i++) {
+        const y = 8 + R() * 48, a = (R() - 0.5) * (k === 3 ? 1.6 : 0.35), l = 16 + R() * 34, x = 6 + R() * (52 - l);
+        c.globalAlpha = 0.6 + R() * 0.4; c.lineWidth = 0.8 + R() * 1.6; c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * l, Math.max(4, Math.min(60, y + Math.sin(a) * l))); c.stroke();
+      }
+    });
+    // 4 pervane kesiği: koyu yarık, parlak metal kenar, kızgın alt kenar
+    cell(4, () => {
+      c.fillStyle = '#0b0820'; c.beginPath(); c.moveTo(6, 40);
+      for (let x = 6; x <= 58; x += 6) c.lineTo(x, 34 - (x - 6) * 0.25 - R() * 5 - Math.sin((x - 6) / 52 * Math.PI) * 5);
+      for (let x = 58; x >= 6; x -= 6) c.lineTo(x, 37 - (x - 6) * 0.25 + R() * 4 + Math.sin((x - 6) / 52 * Math.PI) * 4);
+      c.fill();
+      c.strokeStyle = '#c9d0ff'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(8, 32); c.lineTo(56, 20); c.stroke();
+      c.strokeStyle = '#ff7a1a'; c.globalAlpha = 0.85; c.lineWidth = 1.6; c.beginPath(); c.moveTo(10, 44); c.lineTo(56, 32); c.stroke();
+    });
+    // 5 yanık isi
+    cell(5, () => { const g = c.createRadialGradient(32, 32, 2, 32, 32, 28); g.addColorStop(0, 'rgba(8,6,20,.95)'); g.addColorStop(0.5, 'rgba(20,12,24,.75)'); g.addColorStop(0.8, 'rgba(70,34,20,.35)'); g.addColorStop(1, 'rgba(70,34,20,0)'); c.fillStyle = g; c.fillRect(2, 2, 60, 60); });
+    // 6-7 bariyerin lastik izi
+    for (let k = 6; k < 8; k++) cell(k, () => {
+      c.fillStyle = '#0b0820';
+      for (let i = 0; i < 7; i++) { const y = 10 + R() * 44, x = 4 + R() * 10, w = 30 + R() * 26, h = 2.5 + R() * 5; c.globalAlpha = 0.55 + R() * 0.4; c.beginPath(); c.roundRect(x, y - h / 2, Math.min(w, 60 - x), h, h / 2); c.fill(); }
+    });
+  });
+  const SCAR_M = new THREE.MeshBasicMaterial({ map: SCAR_TEX, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  // yüzey: [parça, merkez, u ekseni, u yarı boyu, v ekseni, v yarı boyu, normal] (parçanın kendi ekseninde)
+  const PANELS = {
+    F: [['nose', [0, 0.128, 0], [0, 0, 1], 0.28, [1, 0, 0], 0.22, [0, 1, 0]], ['fbumper', [0.092, 0, 0], [0, 0, 1], 0.6, [0, 1, 0], 0.062, [1, 0, 0]]],
+    L: [['podL', [0, 0.114, 0], [1, 0, 0], 0.4, [0, 0, 1], 0.115, [0, 1, 0]], ['podL', [0, 0, -0.134], [1, 0, 0], 0.4, [0, 1, 0], 0.082, [0, 0, -1]]],
+    R: [['podR', [0, 0.114, 0], [1, 0, 0], 0.4, [0, 0, 1], 0.115, [0, 1, 0]], ['podR', [0, 0, 0.134], [1, 0, 0], 0.4, [0, 1, 0], 0.082, [0, 0, 1]]],
+    B: [['rbumper', [-0.084, 0, 0], [0, 0, 1], 0.52, [0, 1, 0], 0.05, [-1, 0, 0]], ['seat', [-0.2747, 0.2323, 0], [0, 0, 1], 0.2, [-0.218, 0.976, 0], 0.23, [-0.976, -0.218, 0]]],
+  };
+  // lx, lz: darbenin kartın kendi eksenindeki yeri (ileri, sağ). type: 0 boya, 1 çizik, 2 kesik, 3 yanık, 4 lastik izi
+  function scar(car, lx, lz, type, colHex, seed) {
+    const zone = Math.abs(lz) / 0.62 > Math.abs(lx - 0.15) / 1.15 ? (lz < 0 ? 'L' : 'R') : (lx > 0.15 ? 'F' : 'B');
+    const r1 = (seed % 16) / 15, r2 = ((seed >> 4) % 16) / 15, along = zone === 'L' || zone === 'R' ? (lx - 0.1) / 0.4 : lz / 0.6;
+    if (car.scars.length >= SCAR_N) car.scars.shift();
+    car.scars.push({ zone, pi: seed & 1, u: Math.max(-1, Math.min(1, along + (r1 - 0.5) * 0.3)), v: r2 * 2 - 1, cell: [0, 2, 4, 5, 6][type] + (type === 2 || type === 3 ? 0 : (seed >> 1) & 1),
+      col: type === 0 ? colHex : type === 1 ? 0xd9ddff : 0xffffff, size: [0.19, 0.16, 0.2, 0.19, 0.2][type] * (0.8 + r2 * 0.4), flip: (seed >> 2) & 1 });
+    car.scarMask = -1;
+  }
+  const _sp = new THREE.Vector3(), _scol = new THREE.Color();
+  function drawScars(car) {
+    const g = car.scarMesh.geometry, P = g.attributes.position.array, C = g.attributes.color.array, U = g.attributes.uv.array;
+    let q = 0;
+    for (const s of car.scars) {
+      const list = PANELS[s.zone];
+      let pn = list[s.pi];
+      if (car.detached[pn[0]]) { pn = list[1 - s.pi]; if (car.detached[pn[0]]) continue; }    // parça koptuysa izi de onunla gitti
+      const piece = car.pieces[pn[0]];
+      if (!piece.visible) continue;
+      piece.updateMatrix();
+      const c0 = pn[1], ua = pn[2], hu = pn[3], va = pn[4], hv = pn[5], na = pn[6];
+      const hw = Math.min(s.size, hu), hh = Math.min(s.size * 0.62, hv), cu = s.u * (hu - hw), cv = s.v * (hv - hh), lift = 0.0015 + q * 0.0002;
+      const u0 = (s.cell + (s.flip ? 1 : 0)) / 8, u1 = (s.cell + (s.flip ? 0 : 1)) / 8;
+      _scol.setHex(s.col);
+      for (let k = 0; k < 4; k++) {
+        const du = (k === 0 || k === 3 ? -hw : hw) + cu, dv = (k < 2 ? -hh : hh) + cv, o = q * 4 + k;
+        _sp.set(c0[0] + ua[0] * du + va[0] * dv + na[0] * lift, c0[1] + ua[1] * du + va[1] * dv + na[1] * lift, c0[2] + ua[2] * du + va[2] * dv + na[2] * lift).applyMatrix4(piece.matrix);
+        P[o * 3] = _sp.x; P[o * 3 + 1] = _sp.y; P[o * 3 + 2] = _sp.z;
+        C[o * 3] = _scol.r * 0.9; C[o * 3 + 1] = _scol.g * 0.9; C[o * 3 + 2] = _scol.b * 0.9;
+        U[o * 2] = k === 0 || k === 3 ? u0 : u1; U[o * 2 + 1] = k < 2 ? 0 : 1;
+      }
+      q++;
+    }
+    g.setDrawRange(0, q * 6); car.scarQ = q;
+    g.attributes.position.needsUpdate = g.attributes.color.needsUpdate = g.attributes.uv.needsUpdate = true;
   }
 
   // Hasar: her sert darbede, çarpmanın geldiği yöne en yakın parça kopar ve o taraf ezilir.
@@ -298,7 +387,7 @@ const Cars = (() => {
       const k = PARTS[i];
       if ((mask & (1 << i)) && !car.detached[k]) { car.detached[k] = true; if (car.pieces[k].visible) gone.push(car.pieces[k]); car.pieces[k].visible = false; }
     }
-    car.dmg = d; car.mask = mask; car.dents = dents;
+    car.dmg = d; car.mask = mask; car.dents = dents; car.scarMask = -1;
     const e = Math.min(1, d / 9), eF = Math.max(e * 0.3, (dents & 3) / 3), eL = Math.max(e * 0.3, ((dents >> 2) & 3) / 3), eR = Math.max(e * 0.3, ((dents >> 4) & 3) / 3), eB = ((dents >> 6) & 3) / 3;
     for (const f of car.deform) {
       const m = f.m, amp = f.k === 'floor' ? 0.1 : f.k === 'helmet' ? 0.4 : f.k === 'seat' ? 0.25 : f.k === 'engine' ? 0.3 : 0.6;
@@ -550,6 +639,13 @@ const Cars = (() => {
       if (low < 0) y -= low;
     }
     if (car.boing > 0) { car.boing = Math.max(0, car.boing - (o.dt || 0.016) * 2.6); shapeKart(car); }
+    // izler: parçalar kaybolup geri geldikçe ya da eğildikçe yeniden yerleştirilir
+    if (car.scars.length) {
+      let mask = car.exploded ? 0 : 1;
+      if (mask) for (let i = 0; i < SCAR_PARTS.length; i++) if (car.pieces[SCAR_PARTS[i]].visible) mask |= 2 << i;
+      if (mask !== car.scarMask) { car.scarMask = mask; drawScars(car); }
+      car.scarMesh.visible = car.scarQ > 0 && !car.exploded;
+    }
     // fren diski: hız sertçe düşerken ısınır, kızarır; sonra soğur
     if (o.dt > 0) {
       const acc = (o.speed - car.pSp) / o.dt; car.pSp = o.speed;
@@ -579,7 +675,7 @@ const Cars = (() => {
     for (let i = debris.length - 1; i >= 0; i--) if (debris[i].car === car) { scene.remove(debris[i].m); debris.splice(i, 1); }
   }
 
-  return { make, detach, explode, reassemble, junk, kick, hit, dent, pack, setState, lod, setLevel, stepDebris, pose, remove, MAXDMG };
+  return { make, detach, explode, reassemble, junk, kick, hit, dent, scar, pack, setState, lod, setLevel, stepDebris, pose, remove, MAXDMG };
 })();
 
 // ---------- Parçacıklar ----------
