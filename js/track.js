@@ -76,7 +76,46 @@ const TR = (() => {
   }
   // yolun sol tarafına doğru normal
   const nrm = i => [-Math.sin(ang[i]), Math.cos(ang[i])];
-  return { x: X, y: Y, n, step, ang, nearest, nearestAt, nearestIdx, nrm, world };
+  // ---------- Viraj bilgisi: yarış çizgisi, kabartmalı kerbler, kaçış alanları ----------
+  // bend: yolun ne kadar ve hangi yöne döndüğü (+ sola). Hepsi pistten bir kez hesaplanır, herkeste aynıdır.
+  const smooth = (src, w, times) => {
+    let a = src;
+    for (let t = 0; t < times; t++) { const b = new Float32Array(n); for (let i = 0; i < n; i++) { let sum = 0; for (let k = -w; k <= w; k++) sum += a[(i + k + n) % n]; b[i] = sum / (2 * w + 1); } a = b; }
+    return a;
+  };
+  const bendRaw = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const a = (i - 24 + n) % n, b = (i + 24) % n; bendRaw[i] = (X[a] + X[b] - 2 * X[i]) * -Math.sin(ang[i]) + (Y[a] + Y[b] - 2 * Y[i]) * Math.cos(ang[i]); }
+  const bend = smooth(bendRaw, 8, 1);
+  // yarış çizgisi: virajın içine sokulur, çıkışta dışa açılır
+  const line = smooth(Float32Array.from(bend, v => Math.max(-(HW - 44), Math.min(HW - 44, v * 0.8))), 24, 2);
+  // kerb: virajların iç kenarında (1 = sol, 2 = sağ)
+  const startZone = i => i > n - 80 || i < 120;
+  const kerb = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (Math.abs(bend[i]) > 150 && !startZone(i)) for (let k = -5; k <= 5; k++) kerb[(i + k + n) % n] = bend[i] > 0 ? 1 : 2;
+  // kaçış alanı: virajların dış kenarında bariyer geri çekilir, araya kum ya da çim girer. Pistin başka bir koluna yer kalmıyorsa daralır.
+  const RUN = 64, want = [new Float32Array(n), new Float32Array(n)];
+  for (let i = 0; i < n; i++) if (Math.abs(bend[i]) > 165 && !startZone(i)) { const w = want[bend[i] > 0 ? 1 : 0]; for (let k = -22; k <= 22; k++) { const j = (i + k + n) % n; if (!startZone(j)) w[j] = RUN; } }
+  const farDist = (px, py, i) => {
+    let bd = Infinity;
+    for (let j = 0; j < n; j += 4) { let dj = Math.abs(j - i); if (dj > n / 2) dj = n - dj; if (dj < 60) continue; const dx = X[j] - px, dy = Y[j] - py, d = dx * dx + dy * dy; if (d < bd) bd = d; }
+    return Math.sqrt(bd);
+  };
+  const ext = want.map((w, si) => {
+    const sgn = si === 0 ? 1 : -1, lim = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      if (!w[i]) continue;
+      const nx = -Math.sin(ang[i]) * sgn, ny = Math.cos(ang[i]) * sgn;
+      for (let e = RUN; e > 0; e -= 16) { const L = HW + 17 + e; if (farDist(X[i] + nx * L, Y[i] + ny * L, i) >= HW + 17 + RUN + 44) { lim[i] = e; break; } }
+    }
+    const sm = smooth(lim, 14, 2);
+    for (let i = 0; i < n; i++) if (sm[i] < 4) sm[i] = 0;
+    return sm;
+  });
+  // noktanın yolun hangi yanında olduğu (+1 sol, -1 sağ) ve o yandaki ek genişlik
+  const sideOf = (i, px, py) => (px - X[i]) * -Math.sin(ang[i]) + (py - Y[i]) * Math.cos(ang[i]) >= 0 ? 1 : -1;
+  const extOf = (i, sd) => ext[sd > 0 ? 0 : 1][((i % n) + n) % n];
+  const extAt = (i, px, py) => extOf(i, sideOf(i, px, py));
+  return { x: X, y: Y, n, step, ang, nearest, nearestAt, nearestIdx, nrm, world, bend, line, kerb, ext: extOf, extAt, sideOf };
 })();
 const WORLD = TR.world;
 

@@ -95,6 +95,7 @@ const Cars = (() => {
     const under = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.6).rotateX(-Math.PI / 2), glowMat(p.color, 0.45));
     under.position.y = ROAD_Y + 0.01; under.material.polygonOffset = true; under.material.polygonOffsetFactor = -3; under.material.polygonOffsetUnits = -3; root.add(under);
 
+    kart.matrixAutoUpdate = false;                              // şasi ezilince matrisi elle kurulur (bkz. shapeKart)
     const pieces = {};
     const add = (key, node) => { kart.add(node); pieces[key] = node; return node; };
     // şasi: taban sacı, boru çerçeve, akslar
@@ -177,7 +178,7 @@ const Cars = (() => {
     (target || scene).add(root);
     const limbs = [armL, armR, legL, legR].map(m => ({ m, r0: m.rotation.clone() }));
     const car = { id, root, tilt, kart, driver, dpiv, limbs, shadow, under, pieces, wheels, slime, label, sw, helmetLean, deform, camberW, toeW, paint: PAINT,
-      dmg: 0, mask: 0, dents: 0, detached: {}, exploded: false, spin: 0, tum: 0, tdir: R() < 0.5 ? -1 : 1, limp: false, inks: [], inkOn: true };
+      dmg: 0, mask: 0, dents: 0, detached: {}, exploded: false, spin: 0, tum: 0, tdir: R() < 0.5 ? -1 : 1, limp: false, inks: [], inkOn: true, boing: 0 };
     root.traverse(o => { if (o.userData.ink) car.inks.push(o); });
     car.setDamage = d => setDamage(car, d);
     return car;
@@ -205,13 +206,39 @@ const Cars = (() => {
     let mask = car.mask, dents = car.dents;
     if (i >= 0) mask |= 1 << i;
     if (dir) {
-      const sh = dir[0] > 0.5 ? 0 : dir[1] < -0.5 ? 2 : dir[1] > 0.5 ? 4 : -1;
+      const sh = zoneOf(dir);
       if (sh >= 0 && ((dents >> sh) & 3) < 3) dents += 1 << sh;
     }
+    car.boing = 1;
     return apply(car, d, mask, dents);
   }
+  // darbenin geldiği taraf: ön 0, sol 2, sağ 4, arka 6 (ezik bitlerinin yeri)
+  const zoneOf = dir => Math.abs(dir[0]) >= Math.abs(dir[1]) ? (dir[0] > 0 ? 0 : 6) : (dir[1] < 0 ? 2 : 4);
+  // Wreckfest tadı: parça kopmasa da her tokuşmada kart o taraftan ezilir. Ezik bir kademe arttıysa true döner.
+  function dent(car, dir) {
+    const sh = zoneOf(dir);
+    if (((car.dents >> sh) & 3) >= 3) { car.boing = Math.max(car.boing || 0, 0.6); return false; }
+    car.boing = 1;
+    apply(car, car.dmg, car.mask, car.dents + (1 << sh));
+    return true;
+  }
+  // Şasinin tamamı eğilir: yandan yiyen kart paralelkenara, önden ya da arkadan yiyen akordeona döner.
+  // boing: darbeden sonra kısa süre jöle gibi titreme.
+  const _km = new THREE.Matrix4();
+  function shapeKart(car) {
+    const d = car.dents, eF = (d & 3) / 3, eL = ((d >> 2) & 3) / 3, eR = ((d >> 4) & 3) / 3, eB = ((d >> 6) & 3) / 3;
+    const b = car.boing > 0 ? Math.sin(car.boing * 22) * car.boing * 0.11 : 0;
+    const sx = (1 - 0.13 * eF - 0.1 * eB) * (1 - b), sy = (1 + 0.1 * (eF + eB) + 0.05 * (eL + eR)) * (1 + b * 1.3), sz = (1 - 0.1 * (eL + eR)) * (1 - b * 0.5);
+    const shear = 0.3 * (eL - eR) * car.tdir + 0.12 * (eF - eB) * car.tdir;       // x, z ile kayar: bir yan öne, bir yan geriye
+    const skew = 0.16 * (eR - eL);                                                // z, x ile kayar: burun bir yana döner
+    _km.set(sx, 0, shear, 0.06 * (eB - eF),
+            0, sy, 0, 0,
+            skew, 0, sz, 0,
+            0, 0, 0, 1);
+    car.kart.matrix.copy(_km); car.kart.matrixWorldNeedsUpdate = true;
+  }
   const pack = car => car.dmg | (car.mask << 4) | (car.dents << 13);
-  const setState = (car, pk) => apply(car, Math.min(MAXDMG, pk & 15), (pk >> 4) & 511, (pk >> 13) & 63);
+  const setState = (car, pk) => { if (((pk >> 13) & 255) !== car.dents) car.boing = 1; return apply(car, Math.min(MAXDMG, pk & 15), (pk >> 4) & 511, (pk >> 13) & 255); };
   function setDamage(car, d) { let gone = []; for (let x = car.dmg + 1; x <= d; x++) gone = gone.concat(hit(car, x, null)); return gone; }
   function apply(car, d, mask, dents) {
     const gone = [];
@@ -220,22 +247,31 @@ const Cars = (() => {
       if ((mask & (1 << i)) && !car.detached[k]) { car.detached[k] = true; if (car.pieces[k].visible) gone.push(car.pieces[k]); car.pieces[k].visible = false; }
     }
     car.dmg = d; car.mask = mask; car.dents = dents;
-    const e = Math.min(1, d / 9), eF = Math.max(e * 0.3, (dents & 3) / 3), eL = Math.max(e * 0.3, ((dents >> 2) & 3) / 3), eR = Math.max(e * 0.3, ((dents >> 4) & 3) / 3);
+    const e = Math.min(1, d / 9), eF = Math.max(e * 0.3, (dents & 3) / 3), eL = Math.max(e * 0.3, ((dents >> 2) & 3) / 3), eR = Math.max(e * 0.3, ((dents >> 4) & 3) / 3), eB = ((dents >> 6) & 3) / 3;
     for (const f of car.deform) {
       const m = f.m, amp = f.k === 'floor' ? 0.1 : f.k === 'helmet' ? 0.4 : f.k === 'seat' ? 0.25 : f.k === 'engine' ? 0.3 : 0.6;
       m.rotation.set(f.r0.x + f.rx * amp * e, f.r0.y + f.ry * amp * e, f.r0.z + f.rz * amp * e);
       m.position.set(f.p0.x + f.ry * 0.07 * e, f.p0.y + Math.abs(f.rz) * 0.05 * e, f.p0.z + f.rx * 0.07 * e);
-      if (f.k === 'nose') { m.scale.set(1 - 0.45 * eF, 1 + 0.4 * eF, 1 + 0.15 * eF); m.position.x -= 0.16 * eF; }
-      if (f.k === 'fbumper') { m.scale.set(1, 1 + 0.25 * eF, 1 - 0.12 * eF); m.position.x -= 0.1 * eF; }
-      if (f.k === 'podL') { m.scale.set(1 - 0.2 * eL, 1 + 0.35 * eL, 1 - 0.3 * eL); m.position.z += 0.07 * eL; }
-      if (f.k === 'podR') { m.scale.set(1 - 0.2 * eR, 1 + 0.35 * eR, 1 - 0.3 * eR); m.position.z -= 0.07 * eR; }
+      if (f.k === 'nose') { m.scale.set(1 - 0.45 * eF, 1 + 0.4 * eF, 1 + 0.15 * eF); m.position.x -= 0.16 * eF; m.rotation.z += 0.55 * eF; m.rotation.y += 0.3 * (eL - eR); }
+      if (f.k === 'fbumper') { m.scale.set(1, 1 + 0.25 * eF, 1 - 0.18 * eF); m.position.x -= 0.1 * eF; m.rotation.y += 0.32 * (eL - eR) + 0.2 * eF * f.rx; m.rotation.x += 0.3 * eF * f.ry; }
+      if (f.k === 'nassau') { m.rotation.z -= 0.5 * eF; m.rotation.x += 0.35 * (eL - eR); m.position.x -= 0.08 * eF; }
+      if (f.k === 'podL') { m.scale.set(1 - 0.2 * eL, 1 + 0.35 * eL, 1 - 0.3 * eL); m.position.z += 0.07 * eL; m.rotation.y += 0.3 * eL; m.rotation.x -= 0.3 * eL; }
+      if (f.k === 'podR') { m.scale.set(1 - 0.2 * eR, 1 + 0.35 * eR, 1 - 0.3 * eR); m.position.z -= 0.07 * eR; m.rotation.y -= 0.3 * eR; m.rotation.x += 0.3 * eR; }
+      // arkadan yiyen: tampon yukarı katlanır, egzoz baca gibi dikilir, motor yan yatar, koltuk öne itilir
+      if (f.k === 'rbumper') { m.scale.set(1, 1 + 0.35 * eB, 1 - 0.15 * eB); m.position.x += 0.13 * eB; m.position.y += 0.07 * eB; m.rotation.z -= 0.55 * eB; m.rotation.y += 0.25 * eB * f.rx; }
+      if (f.k === 'exhaust') { m.rotation.z += 0.95 * eB; m.position.y += 0.1 * eB; }
+      if (f.k === 'engine') { m.rotation.x += 0.3 * eB * (f.rx > 0 ? 1 : -1); m.position.y += 0.05 * eB; m.position.x += 0.06 * eB; }
+      if (f.k === 'seat') { m.rotation.z += 0.16 * eB - 0.1 * eF; }
       if (f.k === 'floor') m.scale.set(1, 1, 1 + 0.06 * e);
     }
     car.wheels.forEach((w, i) => {
-      w.camber = i === car.camberW ? 0.5 * e : i === car.toeW ? -0.28 * e : 0.12 * e * (i % 2 ? 1 : -1);
-      w.toe = i === car.toeW ? 0.4 * e : 0;
-      w.wobble = e > 0.4 ? (i === car.camberW ? 0.16 : 0.06) * e : 0;
+      // i: 0 sol ön, 1 sağ ön, 2 sol arka, 3 sağ arka. Ezilen taraftaki tekerler içe yatar, öndekiler içe ya da dışa basar.
+      const side = i % 2 ? eR : eL, end = i < 2 ? eF : eB;
+      w.camber = (i === car.camberW ? 0.5 * e : i === car.toeW ? -0.28 * e : 0.12 * e * (i % 2 ? 1 : -1)) + 0.42 * side + (i < 2 ? 0 : 0.3 * eB);
+      w.toe = (i === car.toeW ? 0.4 * e : 0) + (i < 2 ? 0.3 * eF * (i ? 1 : -1) * car.tdir : 0);
+      w.wobble = Math.max(e > 0.4 ? (i === car.camberW ? 0.16 : 0.06) * e : 0, 0.13 * Math.max(side, end));
     });
+    shapeKart(car);
     return gone;
   }
 
@@ -244,7 +280,7 @@ const Cars = (() => {
   // Kopan parçalar bir süre yolda kalır: üstünden geçen kart onları tekmeler.
   const debris = [];
   let maxDebris = 220, junkScale = 1, inkDist = 60;
-  const WALL = HW - 6;
+  const WALL0 = HW - 6;
   const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _e = new THREE.Euler(), _q2 = new THREE.Quaternion();
   const rnd = () => Math.random() - 0.5;
   function push(d) {
@@ -352,6 +388,7 @@ const Cars = (() => {
       if (!d.out && sp2 > 0.05) {
         const nr = d.ti == null ? TR.nearest(p.x / S, p.z / S) : TR.nearestAt(p.x / S, p.z / S, d.ti);
         d.ti = nr.i;
+        const WALL = WALL0 + TR.extAt(nr.i, p.x / S, p.z / S);
         if (nr.d > WALL) {
           if (p.y > 2.2) d.out = true;
           else {
@@ -422,6 +459,9 @@ const Cars = (() => {
     car.root.position.set(o.x * S, 0, o.y * S);
     car.root.rotation.y = -o.a;
     let rx = o.roll - Math.max(-0.07, Math.min(0.07, lean * 0.03)), rz = o.pitch, y = o.h * S;
+    // kerbin üstündeki taraf kalkar, kart tırtıklarda titrer
+    car.kerbV = (car.kerbV || 0) + ((o.kerb || 0) - (car.kerbV || 0)) * Math.min(1, (o.dt || 0.016) * 14);
+    if (!car.exploded && Math.abs(car.kerbV) > 0.01) { rx -= car.kerbV * 0.062; y += Math.abs(Math.sin(car.spin * 6)) * 0.012 * Math.abs(car.kerbV); }
     // kaza: sürücü taklalar atarak savrulur, kolu bacağı sallanır; toparlanırken dik duruşa döner
     const dp = car.dpiv;
     if (car.exploded && !o.settle) {
@@ -457,6 +497,7 @@ const Cars = (() => {
       const low = Math.min(0.82 * cz - 0.65 * sx, 0.82 * cz + 0.65 * sx, -0.62 * cz - 0.75 * sx, -0.62 * cz + 0.75 * sx);
       if (low < 0) y -= low;
     }
+    if (car.boing > 0) { car.boing = Math.max(0, car.boing - (o.dt || 0.016) * 2.6); shapeKart(car); }
     car.tilt.position.y = y + ROAD_Y;
     car.tilt.rotation.set(rx, 0, rz, 'YXZ');
     car.spin += o.speed * S * o.dt;
@@ -480,7 +521,7 @@ const Cars = (() => {
     for (let i = debris.length - 1; i >= 0; i--) if (debris[i].car === car) { scene.remove(debris[i].m); debris.splice(i, 1); }
   }
 
-  return { make, detach, explode, reassemble, junk, kick, hit, pack, setState, lod, setLevel, stepDebris, pose, remove, MAXDMG };
+  return { make, detach, explode, reassemble, junk, kick, hit, dent, pack, setState, lod, setLevel, stepDebris, pose, remove, MAXDMG };
 })();
 
 // ---------- Parçacıklar ----------
