@@ -263,6 +263,7 @@ const City = (() => {
       levelDirty = false;
       Cars.setLevel(level); Fx.setScale([1, 1, 0.8, 0.6, 0.45][level]);
       petals.visible = level < 4;
+      rain.geometry.setDrawRange(0, level >= 3 ? 700 : RAIN * 2);
       for (const p of lodParts) p.visible = level < p.userData.lodHide;
     }
     measure();
@@ -271,7 +272,7 @@ const City = (() => {
   }
 
   // ---------- Işık ----------
-  scene.add(new THREE.HemisphereLight(0xa9b4ff, 0x6a3d8a, 2.3));
+  const hemi = new THREE.HemisphereLight(0xa9b4ff, 0x6a3d8a, 2.3); scene.add(hemi);
   const moonL = new THREE.DirectionalLight(0xd6dcff, 2.0); moonL.position.set(-60, 110, -90); scene.add(moonL);
   const rim = new THREE.DirectionalLight(0xff7ab0, 0.9); rim.position.set(80, 20, 60); scene.add(rim);
 
@@ -279,9 +280,14 @@ const City = (() => {
   const CX = WORLD.w * S / 2, CZ = WORLD.h * S / 2;
   const skyTex = canvasTex(2048, 1024, (c, w, h) => {
     const g = c.createLinearGradient(0, 0, 0, h / 2);
-    g.addColorStop(0, '#070a2e'); g.addColorStop(0.45, '#1c1766'); g.addColorStop(0.74, '#5a2a96'); g.addColorStop(0.9, '#c2468f'); g.addColorStop(0.97, '#ff8a6a'); g.addColorStop(1, '#ffd08a');
+    g.addColorStop(0, '#03051c'); g.addColorStop(0.22, '#0b0d40'); g.addColorStop(0.45, '#1c1766'); g.addColorStop(0.74, '#5a2a96'); g.addColorStop(0.9, '#c2468f'); g.addColorStop(0.97, '#ff8a6a'); g.addColorStop(1, '#ffd08a');
     c.fillStyle = g; c.fillRect(0, 0, w, h / 2);
     c.fillStyle = '#3a2a78'; c.fillRect(0, h / 2, w, h / 2);
+    // derinlik: renkli bulutsular, ufukta şehrin ışık kubbesi
+    [[0.16, 0.13, 300, '120,80,255'], [0.42, 0.2, 230, '255,90,190'], [0.78, 0.09, 280, '60,160,255'], [0.94, 0.21, 200, '160,90,255'], [0.3, 0.04, 260, '40,90,230'], [0.6, 0.27, 200, '255,120,160']].forEach(([x, y, r, col]) => {
+      const g2 = c.createRadialGradient(w * x, h * y, 0, w * x, h * y, r); g2.addColorStop(0, `rgba(${col},.24)`); g2.addColorStop(0.5, `rgba(${col},.09)`); g2.addColorStop(1, `rgba(${col},0)`);
+      c.fillStyle = g2; c.fillRect(w * x - r, h * y - r, r * 2, r * 2);
+    });
     const R = rng(3);
     for (let i = 0; i < 900; i++) {
       const y = R() * h * 0.42, s = R() < 0.06 ? 3 : R() < 0.3 ? 2 : 1;
@@ -293,6 +299,16 @@ const City = (() => {
     c.save(); c.translate(w * 0.62, h * 0.16); c.rotate(-0.5);
     const mg = c.createLinearGradient(0, -70, 0, 70); mg.addColorStop(0, 'rgba(150,130,255,0)'); mg.addColorStop(0.5, 'rgba(180,150,255,.22)'); mg.addColorStop(1, 'rgba(150,130,255,0)');
     c.fillStyle = mg; c.fillRect(-520, -70, 1040, 140); c.restore();
+    // yüksekte ağır yağmur bulutları: koyu gövde, alttan şehir ışığı
+    for (let k = 0; k < 9; k++) {
+      const cx = R() * w, cy = h * (0.17 + R() * 0.1), len = 300 + R() * 380, th = 26 + R() * 26;
+      for (let j = 0; j < 12; j++) {
+        const px = cx + (j / 11 - 0.5) * len, r = th * (0.6 + R() * 0.8) * (1 - Math.abs(j / 11 - 0.5) * 1.1);
+        c.fillStyle = 'rgba(150,90,190,.5)'; c.beginPath(); c.ellipse(px, cy + 7, r * 2.3, r * 0.8, 0, 0, 7); c.fill();
+        c.fillStyle = 'rgba(28,22,84,.92)'; c.beginPath(); c.ellipse(px, cy, r * 2.3, r * 0.8, 0, 0, 7); c.fill();
+        c.fillStyle = 'rgba(16,14,60,.95)'; c.beginPath(); c.ellipse(px - 8, cy - r * 0.32, r * 1.8, r * 0.55, 0, 0, 7); c.fill();
+      }
+    }
     // anime bulutları: mor gövde, alttan pembe ışık
     for (let k = 0; k < 16; k++) {
       const cx = R() * w, cy = h * (0.3 + R() * 0.16), len = 120 + R() * 260, th = 12 + R() * 20;
@@ -497,7 +513,20 @@ const City = (() => {
   // süsler pervanelere ve pistin başka bir kolunun içine denk gelmesin
   const nearFan = (x, y, m) => World.fans.some(f => Math.hypot(f.x - x, f.y - y) < f.hub + m);
   const fanIdx = (i, m) => World.fans.some(f => Math.abs(wrapIdx(((i % n) + n) % n - f.i)) < m);
-  const clear = (x, y, m) => { const nr = TR.nearest(x, y); return nr.d >= HW + m + TR.extAt(nr.i, x, y); };
+  const clearRaw = (x, y, m) => { const nr = TR.nearest(x, y); return nr.d >= HW + m + TR.extAt(nr.i, x, y); };
+  // Pist kenarı yapıları için yer ayrılır: monoray hattının altına, tribünün ve pitin içine süs ya da bina dikilmez.
+  const MONO_X = 3560, keepOut = [];
+  const sideSpot = (i, sd, off) => { i = ((i % n) + n) % n; const [nx, ny] = TR.nrm(i); return [TR.x[i] + nx * sd * off, TR.y[i] + ny * sd * off]; };
+  // ana düzlükte dış taraf: öbür yanında pistin başka bir kolu olmayan yan
+  const TRIB_I = n - 36, TRIB_SD = [1, -1].find(sd => { const p = sideSpot(TRIB_I, sd, 330); return TR.nearest(p[0], p[1]).d > 300; }) || 0;
+  const PIT_I = n - 84, PIT_OK = !!TRIB_SD && (() => { const p = sideSpot(PIT_I, -TRIB_SD, 260); return TR.nearest(p[0], p[1]).d > 240; })();
+  if (TRIB_SD) for (let k = -3; k <= 3; k++) keepOut.push([...sideSpot(TRIB_I + k * 9, TRIB_SD, HW + 90), 78]);
+  if (PIT_OK) for (let k = -2; k <= 2; k++) keepOut.push([...sideSpot(PIT_I + k * 8, -TRIB_SD, HW + 70), 62]);
+  const clear = (x, y, m) => {
+    if (Math.abs(x - MONO_X) < 44 + m * 0.5) return false;
+    for (const k of keepOut) if (Math.hypot(k[0] - x, k[1] - y) < k[2] + m) return false;
+    return clearRaw(x, y, m);
+  };
   const tireTex = canvasTex(128, 128, (c, w, h) => {
     c.fillStyle = '#0b0820'; c.fillRect(0, 0, w, h);
     c.fillStyle = '#2c2954'; c.fillRect(0, 0, w, 7);
@@ -536,7 +565,7 @@ const City = (() => {
   scene.add(wall(1), wall(-1));
 
   // ---------- Başlangıç: dama çizgisi, ızgara, ışıklı tak ----------
-  const flashers = [];
+  const flashers = [], crowdU = { value: 0 };
   const checker = canvasTex(64, 512, (c, w, h) => { for (let y = 0; y < h; y += 32) for (let x = 0; x < w; x += 32) { c.fillStyle = ((x + y) / 32) % 2 ? '#0b0820' : '#fff'; c.fillRect(x, y, 32, 32); } });
   const startLine = new THREE.Mesh(new THREE.PlaneGeometry(1.25, (HW - 12) * 2 * S), new THREE.MeshBasicMaterial({ map: checker }));
   startLine.rotation.x = -Math.PI / 2; startLine.rotation.z = -TR.ang[0];
@@ -617,7 +646,7 @@ const City = (() => {
   const reserved = [];
   for (let gx = 200; gx < WORLD.w - 200 && reserved.length < 2; gx += 90) for (let gy = 200; gy < WORLD.h - 200 && reserved.length < 2; gy += 90) {
     const d = TR.nearest(gx, gy).d;
-    if (d > HW + 240 && d < HW + 420 && !reserved.some(p => Math.hypot(p[0] - gx, p[1] - gy) < 1600) && !World.fans.some(f => Math.hypot(f.x - gx, f.y - gy) < 400)) reserved.push([gx, gy]);
+    if (d > HW + 240 && d < HW + 420 && Math.abs(gx - MONO_X) > 320 && !keepOut.some(k => Math.hypot(k[0] - gx, k[1] - gy) < 520) && !reserved.some(p => Math.hypot(p[0] - gx, p[1] - gy) < 1600) && !World.fans.some(f => Math.hypot(f.x - gx, f.y - gy) < 400)) reserved.push([gx, gy]);
   }
   const lit = [];
   const winDraw = emissive => (c, w, h) => {
@@ -643,6 +672,7 @@ const City = (() => {
       const nr = TR.nearest(x, y);
       if (nr.d < HW + 75 + Math.max(w, d) * 0.72) continue;
       if (reserved.some(p => Math.hypot(p[0] - x, p[1] - y) < 340)) continue;
+      if (Math.abs(x - MONO_X) < w / 2 + 84 || keepOut.some(k => Math.abs(k[0] - x) < w / 2 + k[2] + 10 && Math.abs(k[1] - y) < d / 2 + k[2] + 10)) continue;
       const outer = x < 0 || y < 0 || x > WORLD.w || y > WORLD.h;
       const h = (outer ? 300 : 150) + R() * (outer ? 700 : 380), c0 = PAL[(R() * PAL.length) | 0];
       const X0 = (x - w / 2) * S, X1 = (x + w / 2) * S, Z0 = (y - d / 2) * S, Z1 = (y + d / 2) * S, Y1 = h * S;
@@ -875,6 +905,168 @@ const City = (() => {
       reserved.forEach((p, k) => { const g = mdl('pagoda'); g.position.copy(P3(p[0], p[1])); g.rotation.y = k * 0.6; scene.add(g); pool(0xffcf7a, 12, p[0], p[1]); });
       const tw = mdl('tower', 0, 0, true); tw.scale.setScalar(1.55); tw.position.copy(P3(WORLD.w * 0.5, -1500)); scene.add(tw);
     }
+
+    // ---------- Pist kenarı hayatı: tribün ve seyirciler, bayraklı görevliler, pit, reklam panoları, monoray ----------
+    {
+      const T = (hex) => toon(hex), bxm = (w, h, d, mat, x, y, z, t) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); if (t) ink(m, t); m.position.set(x, y, z); return m; };
+      // yerel eksenler: +X pist boyunca, +Z pistten dışarı
+      const frame = (i, sd, off) => { i = ((i % n) + n) % n; const g = new THREE.Group(), p = sideSpot(i, sd, off); g.position.copy(P3(p[0], p[1])); g.rotation.y = -TR.ang[i] + (sd < 0 ? Math.PI : 0); return g; };
+      const LOW = level >= 3;
+
+      // --- seyirciler: hepsi tek çoğaltılmış geometri; zıplama ekran kartında hesaplanır (işlemciye yük olmaz)
+      const people = [];
+      const person = (g, x, y, z) => { v4.set(x, y, z); g.updateMatrixWorld(true); v4.applyMatrix4(g.matrixWorld); people.push([v4.x, v4.y, v4.z, g.rotation.y]); };
+      const crowdGeo = (() => {
+        const pos = [], nor = [], hd = [];
+        for (const [w, h, d, x, y, z, f] of [[0.36, 0.5, 0.24, 0, 0.25, 0, 0], [0.22, 0.22, 0.22, 0, 0.63, 0, 1], [0.08, 0.36, 0.08, -0.21, 0.62, 0, 0], [0.08, 0.36, 0.08, 0.21, 0.62, 0, 0]]) {
+          const b = new THREE.BoxGeometry(w, h, d).translate(x, y, z).toNonIndexed();
+          pos.push(...b.attributes.position.array); nor.push(...b.attributes.normal.array);
+          for (let k = 0; k < b.attributes.position.count; k++) hd.push(f);
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('aHead', new THREE.Float32BufferAttribute(hd, 1));
+        return g;
+      })();
+      const crowdM = toon(0xffffff);
+      crowdM.onBeforeCompile = sh => {
+        sh.uniforms.uTime = crowdU;
+        sh.vertexShader = 'attribute float aHead;\nuniform float uTime;\n' + sh.vertexShader
+          .replace('#include <color_vertex>', '#include <color_vertex>\n#ifdef USE_INSTANCING_COLOR\n  vColor.rgb = mix(vColor.rgb, vec3(1.0, 0.76, 0.6), aHead);\n#endif')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef USE_INSTANCING\n  float ph = instanceMatrix[3].x * 2.3 + instanceMatrix[3].z * 3.7;\n  transformed.y += max(0.0, sin(uTime * 5.5 + ph)) * 0.17 * step(0.2, sin(ph * 1.7 + uTime * 0.4));\n#endif');
+      };
+      crowdM.customProgramCacheKey = () => 'crowd';
+
+      // --- tribün: ana düzlüğün dışında, ızgaraya bakar
+      if (TRIB_SD) {
+        const g = frame(TRIB_I, TRIB_SD, HW + 36), L = 26, ROWS = 6, stepM = T(0x3d3a6e), wallM = T(0x2a2748);
+        for (let k = 0; k < ROWS; k++) g.add(bxm(L, 0.5 * (k + 1), 0.8, k % 2 ? stepM : T(0x4a4688), 0, 0.25 * (k + 1), 0.4 + 0.8 * k));
+        g.add(bxm(L + 0.4, 0.95, 0.14, T(0xf4f4ff), 0, 0.475, -0.12, 0.03), bxm(L + 0.4, 0.12, 0.16, neon(0xff2e88, 1.7), 0, 1.0, -0.12));
+        g.add(bxm(L + 0.6, 6.6, 0.3, wallM, 0, 3.3, 5.1, 0.05), bxm(0.3, 6.6, 5.2, wallM, -L / 2 - 0.15, 3.3, 2.5, 0.05), bxm(0.3, 6.6, 5.2, wallM, L / 2 + 0.15, 3.3, 2.5, 0.05));
+        const roof = bxm(L + 1.4, 0.24, 6.8, T(0xf4f4ff), 0, 6.75, 2.1, 0.05); roof.rotation.x = 0.07; g.add(roof);
+        g.add(bxm(L + 1.4, 0.16, 0.16, neon(0x00e5ff, 1.8), 0, 6.42, -1.25));
+        for (let j = 0; j < 4; j++) {
+          const f = face(5.9, 1.45, CELLS.h[(j * 3 + 1) % CELLS.h.length]); f.position.set(-9.75 + 6.5 * j, 7.75, -1.18); f.rotation.y = Math.PI; g.add(f);
+          g.add(bxm(6.1, 1.65, 0.14, wallM, -9.75 + 6.5 * j, 7.75, -1.08, 0.04));
+        }
+        scene.add(g);
+        const R = rng(808), fill = LOW ? 0.5 : 0.86;
+        for (let k = 0; k < ROWS; k++) for (let x = -L / 2 + 0.45; x < L / 2 - 0.3; x += 0.62) if (R() < fill) person(g, x + (R() - 0.5) * 0.14, 0.5 * (k + 1), 0.45 + 0.8 * k);
+        const c0 = sideSpot(TRIB_I, TRIB_SD, HW - 30);
+        pool(0xff8fd0, 9, c0[0], c0[1], TR.ang[TRIB_I % n]);
+      }
+      // --- pit: düzlüğün iç yanında tente, lastik yığınları, takım arabası
+      if (PIT_OK) {
+        const g = frame(PIT_I, -TRIB_SD, HW + 30), W = 14;
+        g.add(bxm(W, 0.8, 0.26, T(0xf4f4ff), 0, 0.4, -0.2, 0.03), bxm(W, 0.1, 0.28, T(0xff3d6a), 0, 0.85, -0.2));
+        g.add(bxm(W + 0.6, 0.2, 4.6, T(0xf4f4ff), 0, 3.4, 2.5, 0.05), bxm(W + 0.6, 0.34, 0.12, T(0xff2e88), 0, 3.2, 0.24), bxm(W, 3.3, 0.2, T(0x2a2748), 0, 1.65, 4.7, 0.04));
+        for (const x of [-6.9, -2.3, 2.3, 6.9]) g.add(bxm(0.2, 3.3, 0.2, T(0x3a3566), x, 1.65, 0.5, 0.03));
+        g.add(bxm(W + 0.6, 0.12, 0.12, neon(0x00e5ff, 1.7), 0, 3.02, 0.26));
+        const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.1), new THREE.MeshBasicMaterial({ map: neonTex('PIT', '#00e5ff', 256, 96), color: new THREE.Color(0xffffff).multiplyScalar(1.5) }));
+        sign.position.set(0, 4.25, 0.3); sign.rotation.y = Math.PI; g.add(sign, bxm(3.6, 1.3, 0.12, T(0x15102e), 0, 4.25, 0.38, 0.04));
+        const tyreM = T(0x1c1a34);
+        for (const [x, z, k] of [[-5.6, 3.7, 3], [-4.8, 3.9, 2], [1.4, 3.8, 3], [5.4, 3.6, 4], [6.2, 3.9, 2]]) {
+          const st = ink(new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.3 * k, 10), tyreM), 0.03); st.position.set(x, 0.15 * k, z); g.add(st);
+          for (let j = 0; j < k; j++) g.add(bxm(0.5, 0.04, 0.5, T(j % 2 ? 0xff3d6a : 0xf4f4ff), x, 0.3 * j + 0.15, z));
+        }
+        g.add(bxm(1.0, 0.8, 0.55, T(0xff3d6a), -1.2, 0.55, 3.6, 0.035), bxm(1.04, 0.05, 0.59, T(0x15102e), -1.2, 0.72, 3.6), bxm(0.32, 0.46, 0.22, T(0xff9f1c), 3.2, 0.23, 3.9, 0.025), bxm(0.32, 0.46, 0.22, T(0xff9f1c), 3.7, 0.23, 3.7, 0.025));
+        scene.add(g);
+        const R = rng(31);
+        for (const x of [-3.6, 0.3, 3.9]) person(g, x + R() * 0.4, 0, 2.2 + R());
+        const c0 = sideSpot(PIT_I, -TRIB_SD, HW + 60);
+        pool(0xbfe8ff, 7, c0[0], c0[1]);
+      }
+      // --- virajlarda bariyerin arkasında ayakta seyirci grupları
+      {
+        const R = rng(515);
+        for (let i = 150, made = 0; i < n - 160 && made < (LOW ? 5 : 11); i += 97) {
+          const sd = [1, -1].find(d => { const p = sideSpot(i, d, HW + 44 + TR.ext(i, d)); return clear(p[0], p[1], 26) && !nearFan(p[0], p[1], 120); });
+          if (!sd) continue;
+          const g = frame(i, sd, HW + 30 + TR.ext(i, sd));
+          scene.add(g); g.updateMatrixWorld(true);
+          for (let k = 0; k < 9; k++) person(g, (k % 5 - 2) * 0.62 + (R() - 0.5) * 0.2, 0, 0.5 + Math.floor(k / 5) * 0.7);
+          made++;
+        }
+      }
+      if (people.length) {
+        const crowd = new THREE.InstancedMesh(crowdGeo, crowdM, people.length), PAL = [0xff2e88, 0x00e5ff, 0xffe156, 0x2bff88, 0xff9f1c, 0xb14cff, 0xf4f4ff, 0xff4d4d, 0x3d6aff, 0xff7ad9].map(h => new THREE.Color(h));
+        const R = rng(99), sc = new THREE.Vector3();
+        people.forEach(([x, y, z, ry], k) => {
+          const s2 = 0.9 + R() * 0.25; e4.set(0, ry + (R() - 0.5) * 0.5, 0); q4.setFromEuler(e4);
+          m4.compose(v4.set(x, y, z), q4, sc.set(s2, s2, s2)); crowd.setMatrixAt(k, m4); crowd.setColorAt(k, PAL[(R() * PAL.length) | 0]);
+        });
+        scene.add(crowd);
+      }
+
+      // --- bayraklı görevliler: başlangıçta damalı, sert virajlardan önce sarı bayrak
+      {
+        const flagTex = canvasTex(64, 48, (c, w, h) => { for (let y = 0; y < h; y += 12) for (let x = 0; x < w; x += 16) { c.fillStyle = ((x / 16 + y / 12) % 2) ? '#0b0820' : '#fff'; c.fillRect(x, y, 16, 12); } });
+        const waves = [];
+        const marshal = (i, sd, checker) => {
+          const off = HW + 30 + TR.ext(i, sd), p = sideSpot(i, sd, off);
+          if (!clearRaw(p[0], p[1], 22) || nearFan(p[0], p[1], 110) || keepOut.some(k => Math.hypot(k[0] - p[0], k[1] - p[1]) < k[2])) return;
+          const g = frame(i, sd, off);
+          g.add(bxm(1.3, 0.5, 1.3, T(0x3a3566), 0, 0.25, 0, 0.04), bxm(0.3, 0.5, 0.24, T(0x2a2748), 0, 0.75, 0), bxm(0.38, 0.56, 0.28, T(0xff7a1a), 0, 1.28, 0, 0.03), bxm(0.4, 0.1, 0.3, T(0xf4f4ff), 0, 1.3, 0),
+            bxm(0.22, 0.22, 0.22, T(0xffc29a), 0, 1.68, 0, 0.02), bxm(0.26, 0.08, 0.28, T(0xf4f4ff), 0, 1.82, -0.02), bxm(0.08, 0.5, 0.08, T(0xff7a1a), 0.24, 1.22, 0));
+          const arm = new THREE.Group(); arm.position.set(-0.24, 1.5, 0); arm.userData.dyn = true;
+          arm.add(bxm(0.08, 0.5, 0.08, T(0xff7a1a), 0, 0.22, 0), bxm(0.035, 1.1, 0.035, T(0xdfe3ff), 0, 0.95, 0));
+          const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.56), checker ? new THREE.MeshBasicMaterial({ map: flagTex, side: THREE.DoubleSide }) : new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe156).multiplyScalar(1.3), side: THREE.DoubleSide }));
+          fl.position.set(-0.42, 1.2, 0); arm.add(fl);
+          fuseMeshes(arm); g.add(arm); scene.add(g);
+          waves.push([arm, waves.length * 1.7, checker ? 7 : 4.5]);
+        };
+        marshal(n - 4, -TRIB_SD || 1, true);
+        let cnt = 0;
+        for (let i = 130; i < n - 160 && cnt < 4; i++) {
+          // uzun düzlüğün bittiği yer: fren noktası
+          if (Math.abs(TR.bend[i]) < 40 || Math.abs(TR.bend[(i - 30 + n) % n]) > 40 || Math.abs(TR.bend[(i - 60 + n) % n]) > 40) continue;
+          const before = waves.length; marshal(i - 22, TR.bend[i] > 0 ? 1 : -1, false); if (waves.length === before) marshal(i - 22, TR.bend[i] > 0 ? -1 : 1, false);
+          cnt++; i += 260;
+        }
+        flashers.push(t => { for (const [arm, ph, sp] of waves) { arm.rotation.z = Math.sin(t * sp + ph) * 0.75; arm.rotation.x = Math.sin(t * sp * 0.5 + ph) * 0.2; } });
+      }
+
+      // --- reklam panoları: düzlüklerde bariyerin hemen arkasında
+      {
+        const backM = T(0x15102e); let made = 0;
+        for (let i = 136; i < n - 150 && made < (LOW ? 14 : 30); i += 16) {
+          if (Math.abs(TR.bend[i]) > 60 || fanIdx(i, 14) || Math.abs((i % 52) - 44) < 6) continue;
+          for (const sd of (made % 2 ? [1, -1] : [-1, 1])) {
+            const off = HW + 27 + TR.ext(i, sd), p = sideSpot(i, sd, off);
+            if (!clear(p[0], p[1], 14) || nearFan(p[0], p[1], 100)) continue;
+            const g = frame(i, sd, off), f = face(4.8, 1.2, CELLS.h[made % CELLS.h.length]);
+            f.position.set(0, 1.55, -0.07); f.rotation.y = Math.PI;
+            g.add(f, bxm(5, 1.4, 0.12, backM, 0, 1.55, 0, 0.035), bxm(0.14, 0.9, 0.14, backM, -2, 0.45, 0.05), bxm(0.14, 0.9, 0.14, backM, 2, 0.45, 0.05));
+            scene.add(g); made++; break;
+          }
+        }
+      }
+
+      // --- monoray: şehrin üstünden geçen hat, pisti birkaç yerde yukarıdan keser
+      {
+        const Y0 = -700, Y1 = WORLD.h + 700, BY = 9.2, len = (Y1 - Y0) * S, colM = T(0x4a4a7a);
+        const beam = bxm(1.0, 0.8, len, colM, MONO_X * S, BY, (Y0 + Y1) / 2 * S); beam.userData.dyn = true; scene.add(beam);
+        for (let y = Y0 + 150; y < Y1; y += 260) {
+          if (!clearRaw(MONO_X, y, 34)) continue;
+          const g = new THREE.Group(); g.position.copy(P3(MONO_X, y));
+          g.add(bxm(0.9, BY - 0.4, 0.9, colM, 0, (BY - 0.4) / 2, 0, 0.05), bxm(2.4, 0.5, 1.3, colM, 0, BY - 0.6, 0, 0.04));
+          scene.add(g);
+        }
+        const train = new THREE.Group(); train.userData.dyn = true;
+        for (let k = 0; k < 3; k++) {
+          const z = (k - 1) * 9.3;
+          train.add(bxm(2.2, 2.3, 8.8, T(0xeef0ff), 0, 1.75, z, 0.05), bxm(2.24, 0.34, 8.82, T(0xff2e88), 0, 0.95, z), bxm(2.26, 0.7, 8.0, neon(0xffe6a0, 1.5), 0, 2.05, z), bxm(1.2, 0.5, 7.6, T(0x2a2748), 0, 0.35, z));
+          for (let j = -3; j <= 3; j++) train.add(bxm(2.28, 0.74, 0.16, T(0xeef0ff), 0, 2.05, z + j * 1.15));
+        }
+        for (const e of [-1, 1]) train.add(bxm(1.5, 0.3, 0.1, neon(e > 0 ? 0xfff0c4 : 0xff2030, 2.2), 0, 1.1, e * 13.75));
+        fuseMeshes(train); train.position.set(MONO_X * S, BY + 0.4, Y0 * S); scene.add(train);
+        const Z0 = (Y0 + 200) * S, Z1 = (Y1 - 200) * S;
+        flashers.push(t => {
+          const ph = (t / 34 + 0.12) % 1, u = ph < 0.36 ? ph / 0.36 : ph < 0.5 ? 1 : ph < 0.86 ? 1 - (ph - 0.5) / 0.36 : 0;
+          train.visible = u > 0 && u < 1;
+          train.position.z = Z0 + (Z1 - Z0) * u;
+        });
+      }
+    }
   }
 
 
@@ -999,9 +1191,77 @@ const City = (() => {
     World.fans.forEach((f, i) => { const m = fanMeshes[i]; m.rotor.rotation.y = -World.fanAngle(f, t); m.cap.visible = !!on; m.ringM.material.opacity = 0.6 + 0.3 * Math.sin(t * 6 + i); });
   });
 
+
+  // ---------- Hafif yağmur: tek çizim, damlaların hareketi ekran kartında hesaplanır ----------
+  const RAIN = 900, rainU = { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() } };
+  const rain = (() => {
+    const R = rng(91), pos = new Float32Array(RAIN * 6), end = new Float32Array(RAIN * 2), seed = new Float32Array(RAIN * 2);
+    for (let i = 0; i < RAIN; i++) {
+      const x = R() * 40, y = R() * 22, z = R() * 40, sd = R();
+      for (let k = 0; k < 2; k++) { pos[i * 6 + k * 3] = x; pos[i * 6 + k * 3 + 1] = y; pos[i * 6 + k * 3 + 2] = z; end[i * 2 + k] = k; seed[i * 2 + k] = sd; }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aEnd', new THREE.BufferAttribute(end, 1)); g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+    const m = new THREE.LineSegments(g, new THREE.ShaderMaterial({
+      uniforms: rainU,
+      vertexShader: `
+        attribute float aEnd; attribute float aSeed;
+        uniform float uTime; uniform vec3 uCam;
+        varying float vA;
+        void main() {
+          vec3 p = position;
+          p.y = mod(p.y - uTime * (24.0 + aSeed * 12.0), 22.0);
+          p.x = mod(p.x + uTime * 2.5 - uCam.x, 40.0) + uCam.x - 20.0;
+          p.z = mod(p.z - uCam.z, 40.0) + uCam.z - 20.0;
+          p.y += aEnd * (0.5 + aSeed * 0.35); p.x += aEnd * 0.06;
+          float d = length(p.xz - uCam.xz);
+          vA = (1.0 - aEnd) * (1.0 - smoothstep(13.0, 20.0, d)) * smoothstep(1.0, 3.0, d);
+          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        }`,
+      fragmentShader: `
+        varying float vA;
+        void main() { vec4 c = linearToOutputTexel(vec4(0.62, 0.74, 1.0, 1.0)); gl_FragColor = vec4(c.rgb, vA * 0.42); }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    m.frustumCulled = false; m.renderOrder = 4; scene.add(m);
+    return m;
+  })();
+  // ---------- Uzakta şimşek: gökyüzü bir an aydınlanır, ufukta bir çakım görünür ----------
+  const bolt = new THREE.Mesh(new THREE.PlaneGeometry(46, 150), new THREE.MeshBasicMaterial({
+    map: canvasTex(128, 512, (c, w, h) => {
+      const R = rng(12); c.lineCap = c.lineJoin = 'round';
+      const path = (x, y, y1, sw, br) => {
+        c.beginPath(); c.moveTo(x, y);
+        while (y < y1) { y += 14 + R() * 22; x += (R() - 0.5) * 34; c.lineTo(x, y); if (br && R() < 0.25) { const bx0 = x, by0 = y; c.stroke(); path(bx0, by0, Math.min(h, by0 + 90 + R() * 90), sw * 0.5, false); c.beginPath(); c.moveTo(bx0, by0); } }
+        c.strokeStyle = 'rgba(190,170,255,.45)'; c.lineWidth = sw * 4; c.stroke(); c.strokeStyle = '#fff'; c.lineWidth = sw; c.stroke();
+      };
+      path(w / 2, 0, h, 3.2, true);
+    }),
+    color: new THREE.Color(0xdcd4ff).multiplyScalar(2.4), transparent: true, fog: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  }));
+  bolt.visible = false; bolt.renderOrder = -1; bolt.userData.dyn = true; scene.add(bolt);
+  let boltT = 11, flashT = -1;
+
   let shootT = 4;
   function update(t, dt) {
     flashers.forEach(f => f(t));
+    const tm = (performance.now() / 1000) % 900;
+    crowdU.value = tm; rainU.uTime.value = tm; rainU.uCam.value.copy(camera.position);
+    // şimşek: 15-35 saniyede bir, iki kısa çakım
+    boltT -= dt || 0.016;
+    if (boltT < 0 && flashT < 0) {
+      boltT = 15 + Math.random() * 20; flashT = 0;
+      const a = Math.random() * Math.PI * 2;
+      bolt.position.set(camera.position.x + Math.cos(a) * 360, 100, camera.position.z + Math.sin(a) * 360); bolt.rotation.y = -a + Math.PI / 2;
+      if (typeof Snd !== 'undefined') setTimeout(() => Snd.play('thunder', 0.7), 1100);
+    }
+    if (flashT >= 0) {
+      flashT += dt || 0.016;
+      const f = flashT < 0.07 ? 1 : flashT < 0.15 ? 0.2 : flashT < 0.24 ? 0.75 : Math.max(0, 0.45 * (1 - (flashT - 0.24) / 0.45));
+      sky.material.color.setScalar(1 + f * 0.7); hemi.intensity = 2.3 + f * 0.8;
+      bolt.visible = flashT < 0.3; bolt.material.opacity = f;
+      if (flashT > 0.7) { flashT = -1; sky.material.color.setScalar(1); hemi.intensity = 2.3; bolt.visible = false; }
+    }
     // yapraklar kameranın etrafında döner durur
     const cx = camera.position.x, cz = camera.position.z, now = performance.now() / 1000;
     for (let i = 0; i < PETALS; i++) {

@@ -16,6 +16,7 @@ Anime tarzı gece şehrinde, internet üzerinden oynanan 3D kart yarışı. Kuru
 - **Kazalar:** Parçalar çarpmanın geldiği yönden kopar, bariyerlerden seker, tekerler kendi başına yuvarlanıp gider; kopan parçalar bir süre yolda kalır ve üstünden geçen onları tekmeler. Sert çarpınca parçalar kopar. Çok sert çarparsan kart komple dağılır, sürücü direksiyonla yerde kayar, sonra parçalar geri toplanır. Hasarlı kart yavaşlamaz, sadece komik görünür.
 - **Ezilme:** Kartlar birbirine değince gerçekten değdikleri yerden itişir; parça kopmayan tokuşmalarda bile kart yediği taraftan ezilir. Yandan yiyen şasi yamulur, önden ya da arkadan yiyen akordeon gibi kısalır, tekerler içe yatar, egzoz baca gibi dikilir. Ezik kart hız kaybetmez, yarış sonuna kadar öyle gezer.
 - **Kerbler ve kaçış alanları:** Sert virajların içinde kabartmalı kerb var, üstünden geçen kart hafifçe yatar. Virajın dışında kum ya da çim kaçış alanı olur: bariyere yapışmazsın ama yol tutuşu ve hız düşer.
+- **Görsel ayrıntılar:** Hafif yağmur yağar, uzakta şimşek çakar; ıslak yolda arka tekerler su serpintisi kaldırır. Sert frende fren diski kızarır, gazdan ayak çekince egzoz alev tükürür, turboda ekrandan hız çizgileri geçer. Kartların farı yola vurur. Ana düzlükte seyircili tribün ve pit, virajlardan önce bayraklı görevliler, düzlüklerde reklam panoları var; başlangıcın ilerisinde pistin üstünden monoray geçer.
 
 Pist yaklaşık 1,1 km, bir tur bir dakika kadar sürer: uzun düzlük sonunda firkete, hızlı S'ler, iki şikan, karusel ve yılan gibi kıvrılan iç bölüm. Menüden araç numaranı (0-99) ve plaka rengini seçebilirsin.
 
@@ -26,7 +27,7 @@ Oyun kasıyorsa **F3**'e bas: sol altta kare hızı, çözünürlük ve tarayıc
 ## Kardeşlerle oynamak için internete koymak (GitHub Pages)
 
 1. github.com'da **New repository** ile `carst` adında, **Public** bir depo aç.
-2. Depo sayfasında **Add file → Upload files** de. Bu klasördeki `index.html`, `style.css` dosyalarını, `js` ve `audio` klasörlerini sürükleyip bırak, **Commit changes** de. (İstersen eski 2D sürüm için `2d` klasörünü de ekle.)
+2. Depo sayfasında **Add file → Upload files** de. Bu klasördeki `index.html`, `style.css` dosyalarını, `js`, `audio` ve `models` klasörlerini sürükleyip bırak, **Commit changes** de. (İstersen eski 2D sürüm için `2d` klasörünü de ekle.)
 3. **Settings → Pages** sayfasına git. "Branch" olarak `main` ve `/ (root)` seç, **Save** de.
 4. Bir iki dakika sonra oyun şu adreste açılır: `https://KULLANICI-ADIN.github.io/carst/`
 

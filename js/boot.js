@@ -10,7 +10,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 window.THREE = THREE;
 window.PP = { EffectComposer, RenderPass, UnrealBloomPass, OutputPass };
 
-const VERSION = '27';
+const VERSION = '30';
 // Blender'da üretilen Tokyo modelleri (tools/tokyo_models.py). Yüklenemezse oyun onlarsız açılır.
 window.MODELS = {};
 const modelsReady = new Promise(done => {

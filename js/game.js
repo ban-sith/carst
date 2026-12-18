@@ -440,7 +440,7 @@ const Game = (() => {
     if (isMe) k.sliding = !crashing && k.h <= 1 && (!!k.drift || (k.slip > 1.1 && sp > 110) || (k.brake && sp > 230));
     const tier = isMe ? k.driftTier : (k.flags & 256 ? 2 : k.flags & 128 ? 1 : 0), boosting = isMe ? k.boostT > 0 : !!(k.flags & 16);
     const sliding = isMe ? k.sliding : !!(k.flags & 8) && k.h <= 1;
-    const c = Math.cos(k.a), s = Math.sin(k.a);
+    const c = Math.cos(k.a), s = Math.sin(k.a), ex = k.x - c * 20 - s * 9, ey = k.y - s * 20 + c * 9;      // egzozun ucu
     if (sliding) {
       k.skidT -= dt;
       if (k.skidT <= 0) {
@@ -458,18 +458,46 @@ const Game = (() => {
     if (!crashing && k.fxT <= 0 && (tier || boosting || (isMe && k.spinT > 0))) {
       k.fxT = 0.035;
       if (tier) for (const sd of [-1, 1]) Fx.emit('spark', P3(k.x - c * 12.4 - s * sd * 12, k.y - s * 12.4 + c * sd * 12, 3), 1, { speed: 2.2, up: 1.6, g: 12, size: 0.42, grow: -0.6, life: 0.3, color: tier > 1 ? 0xff4ad8 : 0x4ad8ff });
-      if (boosting) Fx.emit('fire', P3(k.x - c * 22, k.y - s * 22, k.h + 8), 1, { speed: 0.8, up: 0.3, size: 0.55, life: 0.22, vx: -c * 5, vz: -s * 5 });
+      if (boosting) {
+        // turbo: egzozdan mavi çekirdekli alev, kendi kartımda ekrandan geçen hız çizgileri
+        Fx.emit('fire', P3(ex, ey, k.h + 7), 1, { speed: 0.8, up: 0.3, size: 0.6, life: 0.22, vx: -c * 5, vz: -s * 5 });
+        Fx.emit('fire', P3(ex, ey, k.h + 7), 1, { speed: 0.3, up: 0.1, size: 0.3, life: 0.12, vx: -c * 4, vz: -s * 4, color: 0x4aa8ff });
+        if (isMe && sp > 200) for (let j = 0; j < 2; j++) {
+          const ux = k.vx / sp, uy = k.vy / sp, f = (16 + Math.random() * 16) / S, l = (Math.random() < 0.5 ? -1 : 1) * (2.2 + Math.random() * 6) / S;
+          Fx.emit('streak', P3(k.x + ux * f - uy * l, k.y + uy * f + ux * l, (0.5 + Math.random() * 4.5) / S), 1, { speed: 0, spread: 0, size: 0.24, grow: 0, life: 0.4, vx: -ux * 26, vz: -uy * 26 });
+        }
+      }
       if (isMe && k.spinT > 0) for (const sd of [-1, 1]) Fx.emit('tire', P3(k.x - c * 12.4 - s * sd * 12, k.y - s * 12.4 + c * sd * 12, 4), 1, { speed: 1.2, up: 0.8, size: 0.6, grow: 2.4, life: 0.5 });
     }
     k.smokeT -= dt;
     if (k.dmg >= 5 && k.smokeT <= 0 && !crashing) {
       k.smokeT = k.dmg >= 9 ? 0.07 : 0.16;
-      Fx.emit('smoke', P3(k.x - c * 8 + s * 7, k.y - s * 8 - c * 7, k.h + 14), 1, { speed: 0.6, up: 1.8, size: 0.5, grow: 2.2, life: 0.9 });
-      if (k.dmg >= 9) Fx.emit('fire', P3(k.x - c * 8 + s * 7, k.y - s * 8 - c * 7, k.h + 12), 1, { speed: 0.5, up: 1.4, size: 0.5, life: 0.35 });
+      Fx.emit('smoke', P3(k.x - c * 6 - s * 7, k.y - s * 6 + c * 7, k.h + 14), 1, { speed: 0.6, up: 1.8, size: 0.5, grow: 2.2, life: 0.9 });
+      if (k.dmg >= 9) Fx.emit('fire', P3(k.x - c * 6 - s * 7, k.y - s * 6 + c * 7, k.h + 12), 1, { speed: 0.5, up: 1.4, size: 0.5, life: 0.35 });
+    }
+    if (crashing || k.h > 1) return;
+    // ıslak yol: arka tekerler hızla ince su serpintisi kaldırır; kumda ve çimde toz
+    k.sprayT = (k.sprayT || 0) - dt;
+    if (sp > 150 && k.sprayT <= 0) {
+      k.sprayT = 0.045; k.spraySide = -(k.spraySide || 1);
+      const sd = k.spraySide, q = Math.min(1, (sp - 150) / 250), wx = k.x - c * 17 - s * sd * 12, wy = k.y - s * 17 + c * sd * 12;
+      if (k.off) Fx.emit('smoke', P3(wx, wy, 3), 1, { speed: 1.2, up: 0.9, size: 0.7, grow: 2.4, life: 0.6, color: 0xc9b8a8 });
+      else Fx.emit('mist', P3(wx, wy, 4), 1, { speed: 0.5, up: 1.1 + q, size: 0.45 + q * 0.3, grow: 2.6, life: 0.32 + q * 0.2, vx: k.vx * S * 0.3, vz: k.vy * S * 0.3 });
+    }
+    // gazdan ayak çekince egzoz alev tükürür
+    if (isMe) {
+      if (k.pGas && !k.gas && sp > 300) Fx.emit('fire', P3(ex, ey, 7), 5, { speed: 1.4, up: 0.4, size: 0.4, life: 0.2, vx: -c * 6, vz: -s * 6 });
+      k.pGas = k.gas;
     }
   }
 
   // ---------- Diğer oyuncular ----------
+  // Uzaktaki kart kerbde mi, yol dışında mı: ağdan gelmez, konumundan hesaplanır (birkaç karede bir).
+  function trackSide(k) {
+    const nr = TR.nearest(k.x, k.y), sd = TR.sideOf(nr.i, k.x, k.y), on = TR.kerb[nr.i] === (sd > 0 ? 1 : 2) && nr.d > HW - 42 && nr.d < HW + 6;
+    k.off = nr.d > HW - 3;
+    k.kerb = on && k.h < 2 && !(k.flags & 4) ? (loc(k, -Math.sin(TR.ang[nr.i]) * sd, Math.cos(TR.ang[nr.i]) * sd)[1] > 0 ? 1 : -1) : 0;
+  }
   function stepRemotes(dt) {
     const now = performance.now();
     for (const r of remotes.values()) {
@@ -716,11 +744,6 @@ const Game = (() => {
       k.rumbleT -= dt;
       if (k.rumbleT <= 0) { k.rumbleT = Math.max(0.045, 26 / sp); Snd.play('rumble', 0.55); shake = Math.max(shake, 0.07); }
     }
-    // kumda ve çimde toz kalkar
-    if (k.off && ground && !crashing && sp > 70) {
-      k.dustT = (k.dustT || 0) - dt;
-      if (k.dustT <= 0) { k.dustT = 0.05; Fx.emit('smoke', P3(k.x - Math.cos(k.a) * 14, k.y - Math.sin(k.a) * 14, 3), 1, { speed: 1.2, up: 0.9, size: 0.7, grow: 2.4, life: 0.6, color: 0xc9b8a8 }); }
-    }
   }
 
   // menüdeki gösteri kartları pervanelerin yanından dolaşsın
@@ -774,7 +797,8 @@ const Game = (() => {
       }
       for (const r of remotes.values()) {
         const sp = r.vx * Math.cos(r.a) + r.vy * Math.sin(r.a);
-        Cars.pose(r.car, { x: r.x, y: r.y, a: r.a, h: r.h, pitch: r.pitch, roll: r.roll, speed: sp, steer: r.steer || 0, lean: (r.steer || 0) * Math.min(1, Math.abs(sp) / MAXS) * 2, slimed: !!(r.flags & 1), fire: false, alpha: r.flags & 64 ? 0 : 1, dt, showLabel: true, gs: Math.hypot(r.vx, r.vy) });
+        if ((r.sideN = (r.sideN || 0) + 1) % 4 === 0) trackSide(r);
+        Cars.pose(r.car, { x: r.x, y: r.y, a: r.a, h: r.h, pitch: r.pitch, roll: r.roll, speed: sp, kerb: r.kerb || 0, steer: r.steer || 0, lean: (r.steer || 0) * Math.min(1, Math.abs(sp) / MAXS) * 2, slimed: !!(r.flags & 1), fire: false, alpha: r.flags & 64 ? 0 : 1, dt, showLabel: true, gs: Math.hypot(r.vx, r.vy) });
         Cars.lod(r.car, camera.position);
       }
       if (now - lastHud > 100) { lastHud = now; hud(); drawMini(); }

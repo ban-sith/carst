@@ -81,6 +81,28 @@ const Cars = (() => {
     if (axis === 'x') g.rotateZ(Math.PI / 2); else if (axis === 'z') g.rotateX(Math.PI / 2);
     const m = ink(new THREE.Mesh(g, mat), t); m.position.set(x, y, z); return m;
   };
+  // ince detaylar mürekkep çizgisi olmadan eklenir: üçgen sayısı ve çizim sayısı artmaz (parçanın içinde birleşirler)
+  const bx = (w, h, d, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); return m; };
+  const cy = (r, len, mat, axis, x, y, z, seg) => {
+    const g = new THREE.CylinderGeometry(r, r, len, seg || 8);
+    if (axis === 'x') g.rotateZ(Math.PI / 2); else if (axis === 'z') g.rotateX(Math.PI / 2);
+    const m = new THREE.Mesh(g, mat); m.position.set(x, y, z); return m;
+  };
+  const HEADL = neon(0xfff0c4, 2.0), TM = {}, tm = hex => TM[hex] || (TM[hex] = toon(hex));
+  // kartın altındaki renkli ışık ile farların yola vuran ışığı tek geometride, bütün kartlarda tek malzeme
+  const UNDER = new THREE.MeshBasicMaterial({ map: GLOW, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  function underGeo(hex) {
+    const a = new THREE.Color(hex).multiplyScalar(0.45), b = new THREE.Color(0xfff0c4).multiplyScalar(0.42), pos = [], col = [], uv = [], idx = [];
+    [[-1.8, 1.8, 1.3, a], [0.7, 6.6, 1.9, b]].forEach(([x0, x1, hz, c], q) => {
+      pos.push(x0, 0, -hz, x1, 0, -hz, x1, 0, hz, x0, 0, hz); uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+      for (let i = 0; i < 4; i++) col.push(c.r, c.g, c.b);
+      idx.push(q * 4, q * 4 + 2, q * 4 + 1, q * 4, q * 4 + 3, q * 4 + 2);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    return g;
+  }
   const grp = (x, y, z, ...kids) => { const g = new THREE.Group(); g.position.set(x, y, z); kids.forEach(k => g.add(k)); return g; };
 
   function make(id, profile, target) {
@@ -92,8 +114,8 @@ const Cars = (() => {
     root.add(tilt); tilt.add(kart, dpiv);
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: GLOW, color: 0x0b0820, transparent: true, opacity: 0.75, depthWrite: false }));
     shadow.position.y = ROAD_Y + 0.006; shadow.material.polygonOffset = true; shadow.material.polygonOffsetFactor = -2; shadow.material.polygonOffsetUnits = -2; root.add(shadow);
-    const under = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.6).rotateX(-Math.PI / 2), glowMat(p.color, 0.45));
-    under.position.y = ROAD_Y + 0.01; under.material.polygonOffset = true; under.material.polygonOffsetFactor = -3; under.material.polygonOffsetUnits = -3; root.add(under);
+    const under = new THREE.Mesh(underGeo(p.color), UNDER);
+    under.position.y = ROAD_Y + 0.01; root.add(under);
 
     kart.matrixAutoUpdate = false;                              // şasi ezilince matrisi elle kurulur (bkz. shapeKart)
     const pieces = {};
@@ -102,31 +124,47 @@ const Cars = (() => {
     add('floor', grp(0, 0, 0,
       box(1.3, 0.04, 0.6, M.dark, 0.05, 0.15, 0, 0.025),
       cyl(0.035, 0.035, 1.75, M.metal, 'x', 0.05, 0.17, 0.34, 6, 0.02), cyl(0.035, 0.035, 1.75, M.metal, 'x', 0.05, 0.17, -0.34, 6, 0.02),
-      cyl(0.03, 0.03, 1.05, M.metal, 'z', 0.82, 0.2, 0, 6, 0.02), cyl(0.035, 0.035, 1.22, M.metal, 'z', -0.62, 0.235, 0, 6, 0.02)));
-    const nose = add('nose', grp(0.98, 0.3, 0, box(0.48, 0.2, 0.6, PAINT, 0, 0, 0), box(0.3, 0.03, 0.2, M.white, 0.02, 0.105, 0, 0.01)));
+      cyl(0.03, 0.03, 1.05, M.metal, 'z', 0.82, 0.2, 0, 6, 0.02), cyl(0.035, 0.035, 1.22, M.metal, 'z', -0.62, 0.235, 0, 6, 0.02),
+      // pedallar, topuk sacı, arka dişli, yatak kelepçeleri, fren kaliperi
+      bx(0.03, 0.15, 0.1, M.metal, 0.63, 0.25, -0.15), bx(0.03, 0.15, 0.1, M.metal, 0.63, 0.25, 0.15), bx(0.32, 0.012, 0.46, M.metal, 0.44, 0.176, 0),
+      cy(0.115, 0.022, M.dark, 'z', -0.62, 0.235, 0.25, 12), bx(0.08, 0.12, 0.05, M.red, -0.62, 0.235, 0.35), bx(0.08, 0.12, 0.05, M.red, -0.62, 0.235, -0.35),
+      bx(0.08, 0.1, 0.07, M.red, -0.55, 0.32, -0.22)));
+    // fren diski: sert frende kızarır (rengi değiştiği için birleşmez)
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.108, 0.018, 12).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x565c8a }));
+    disc.position.set(-0.62, 0.235, -0.22); disc.userData.dyn = true; pieces.floor.add(disc);
+    const nose = add('nose', grp(0.98, 0.3, 0, box(0.48, 0.2, 0.6, PAINT, 0, 0, 0), box(0.3, 0.03, 0.2, M.white, 0.02, 0.105, 0, 0.01),
+      bx(0.04, 0.07, 0.13, HEADL, 0.245, -0.015, -0.19), bx(0.04, 0.07, 0.13, HEADL, 0.245, -0.015, 0.19),              // farlar
+      bx(0.4, 0.022, 0.05, PAINT2, 0, 0.102, -0.22), bx(0.4, 0.022, 0.05, PAINT2, 0, 0.102, 0.22), bx(0.03, 0.1, 0.3, M.dark, 0.243, -0.03, 0)));
     nose.rotation.z = -0.16;
-    add('fbumper', grp(1.25, 0.2, 0, box(0.15, 0.13, 1.3, PAINT2, 0, 0, 0), box(0.2, 0.1, 0.1, PAINT2, -0.1, 0, 0.6), box(0.2, 0.1, 0.1, PAINT2, -0.1, 0, -0.6)));
+    add('fbumper', grp(1.25, 0.2, 0, box(0.15, 0.13, 1.3, PAINT2, 0, 0, 0), box(0.2, 0.1, 0.1, PAINT2, -0.1, 0, 0.6), box(0.2, 0.1, 0.1, PAINT2, -0.1, 0, -0.6),
+      bx(0.02, 0.06, 0.34, M.white, 0.078, 0.01, 0), bx(0.16, 0.14, 0.05, M.dark, 0, 0, 0.66), bx(0.16, 0.14, 0.05, M.dark, 0, 0, -0.66)));
     const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), new THREE.MeshBasicMaterial({ map: numTex(p.num, p.plate), transparent: true }));
     plate.position.set(0.032, 0.02, 0); plate.rotation.y = Math.PI / 2;
-    const nassau = add('nassau', grp(0.54, 0.6, 0, box(0.05, 0.44, 0.46, PAINT, 0, 0, 0), plate));
+    const nassau = add('nassau', grp(0.54, 0.6, 0, box(0.05, 0.44, 0.46, PAINT, 0, 0, 0), plate, bx(0.056, 0.05, 0.47, PAINT2, 0, 0.2, 0), bx(0.056, 0.03, 0.47, M.white, 0, -0.2, 0)));
     nassau.rotation.z = 0.42;
     const seatBack = box(0.07, 0.48, 0.42, M.seat, -0.24, 0.24, 0); seatBack.rotation.z = 0.22;
     // arkadan gelenler görsün diye koltuğun arkasında da numara
     const plateB = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.36), plate.material); plateB.position.set(-0.042, 0.02, 0); plateB.rotation.y = -Math.PI / 2; seatBack.add(plateB);
-    add('seat', grp(-0.24, 0.22, 0, box(0.42, 0.07, 0.42, M.seat, 0, 0, 0), seatBack, box(0.3, 0.2, 0.05, M.seat, -0.06, 0.1, 0.22), box(0.3, 0.2, 0.05, M.seat, -0.06, 0.1, -0.22)));
-    add('podL', grp(0.1, 0.27, -0.5, box(0.82, 0.17, 0.24, PAINT, 0, 0, 0), box(0.5, 0.03, 0.1, M.white, 0, 0.09, 0, 0.01)));
-    add('podR', grp(0.1, 0.27, 0.5, box(0.82, 0.17, 0.24, PAINT, 0, 0, 0), box(0.5, 0.03, 0.1, M.white, 0, 0.09, 0, 0.01)));
+    add('seat', grp(-0.24, 0.22, 0, box(0.42, 0.07, 0.42, M.seat, 0, 0, 0), seatBack, box(0.3, 0.2, 0.05, M.seat, -0.06, 0.1, 0.22), box(0.3, 0.2, 0.05, M.seat, -0.06, 0.1, -0.22),
+      cy(0.016, 0.34, M.metal, 'y', -0.33, 0.12, 0.2, 5), cy(0.016, 0.34, M.metal, 'y', -0.33, 0.12, -0.2, 5)));
+    add('podL', grp(0.1, 0.27, -0.5, box(0.82, 0.17, 0.24, PAINT, 0, 0, 0), box(0.5, 0.03, 0.1, M.white, 0, 0.09, 0, 0.01),
+      bx(0.66, 0.05, 0.012, PAINT2, 0, -0.01, -0.123), bx(0.16, 0.07, 0.014, M.white, 0.2, 0.0, -0.123), bx(0.03, 0.12, 0.2, M.dark, 0.412, 0, 0)));
+    add('podR', grp(0.1, 0.27, 0.5, box(0.82, 0.17, 0.24, PAINT, 0, 0, 0), box(0.5, 0.03, 0.1, M.white, 0, 0.09, 0, 0.01),
+      bx(0.66, 0.05, 0.012, PAINT2, 0, -0.01, 0.123), bx(0.16, 0.07, 0.014, M.white, 0.2, 0.0, 0.123), bx(0.03, 0.12, 0.2, M.dark, 0.412, 0, 0)));
     const tail = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, 0.16), neon(0xff2030, 2.2)); tail.position.set(-0.06, 0.02, 0);
-    add('rbumper', grp(-0.98, 0.3, 0, box(0.1, 0.1, 1.25, M.dark, 0, 0, 0), tail));
-    add('engine', grp(-0.3, 0.2, 0.36, box(0.3, 0.26, 0.24, M.engine, 0, 0.14, 0), cyl(0.09, 0.09, 0.2, M.chrome, 'y', 0.03, 0.36, 0, 8, 0.02), cyl(0.085, 0.085, 0.16, M.red, 'x', 0.25, 0.2, 0, 8, 0.02)));
-    add('exhaust', grp(-0.72, 0.34, 0.45, cyl(0.07, 0.05, 0.55, M.chrome, 'x', 0, 0, 0, 8, 0.02)));
-    add('tank', grp(0.3, 0.25, 0, box(0.2, 0.12, 0.22, M.white, 0, 0, 0, 0.02)));
+    add('rbumper', grp(-0.98, 0.3, 0, box(0.1, 0.1, 1.25, M.dark, 0, 0, 0), tail, bx(0.12, 0.13, 0.12, PAINT2, 0, 0, 0.6), bx(0.12, 0.13, 0.12, PAINT2, 0, 0, -0.6)));
+    add('engine', grp(-0.3, 0.2, 0.36, box(0.3, 0.26, 0.24, M.engine, 0, 0.14, 0), cyl(0.09, 0.09, 0.2, M.chrome, 'y', 0.03, 0.36, 0, 8, 0.02), cyl(0.085, 0.085, 0.16, M.red, 'x', 0.25, 0.2, 0, 8, 0.02),
+      // soğutma kanatları, buji, çalıştırma kapağı, zincir muhafazası
+      bx(0.23, 0.014, 0.23, M.metal, 0.03, 0.31, 0), bx(0.23, 0.014, 0.23, M.metal, 0.03, 0.35, 0), bx(0.23, 0.014, 0.23, M.metal, 0.03, 0.39, 0), bx(0.23, 0.014, 0.23, M.metal, 0.03, 0.43, 0),
+      cy(0.02, 0.07, M.white, 'y', 0.03, 0.495, 0, 5), cy(0.085, 0.03, M.dark, 'z', -0.02, 0.14, 0.132, 10), bx(0.4, 0.05, 0.07, M.red, -0.17, 0.12, -0.11)));
+    add('exhaust', grp(-0.72, 0.34, 0.45, cyl(0.07, 0.05, 0.55, M.chrome, 'x', 0, 0, 0, 8, 0.02), cy(0.088, 0.2, M.dark, 'x', 0.02, 0, 0, 8), cy(0.042, 0.06, M.dark, 'x', -0.3, 0, 0, 6)));
+    add('tank', grp(0.3, 0.25, 0, box(0.2, 0.12, 0.22, M.white, 0, 0, 0, 0.02), cy(0.035, 0.03, M.red, 'y', 0.02, 0.072, 0, 6)));
     // tekerlekler: önler küçük, arkalar geniş slick
     const wheels = [];
     [['wFL', 0.82, -0.56, 0.2, 0.18, 1], ['wFR', 0.82, 0.56, 0.2, 0.18, 1], ['wRL', -0.62, -0.6, 0.235, 0.3, 0], ['wRR', -0.62, 0.6, 0.235, 0.3, 0]].forEach(([key, x, z, r, w, front]) => {
       const steer = new THREE.Group(); steer.position.set(x, r, z);
       const spin = new THREE.Group(); steer.add(spin);
-      spin.add(cyl(r, r, w, M.tire, 'z', 0, 0, 0, 14, 0.03), cyl(r * 0.58, r * 0.58, w + 0.02, PAINT, 'z', 0, 0, 0, 8, 0), box(r * 1.05, 0.05, w + 0.04, M.white, 0, 0, 0, 0));
+      spin.add(cyl(r, r, w, M.tire, 'z', 0, 0, 0, 14, 0.03), cyl(r * 0.58, r * 0.58, w + 0.02, PAINT, 'z', 0, 0, 0, 8, 0), box(r * 1.05, 0.05, w + 0.04, M.white, 0, 0, 0, 0), cy(r * 0.68, w + 0.01, M.chrome, 'z', 0, 0, 0, 10));
       const fire = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: new THREE.Color(0xff6a1a).multiplyScalar(1.1), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
       fire.scale.set(0.9, 1.3, 1); fire.position.y = 0.3; fire.visible = false; steer.add(fire);
       add(key, steer);
@@ -134,11 +172,23 @@ const Cars = (() => {
     });
 
     // sürücü: dağılmada bile yerinde kalır
-    const torso = box(0.26, 0.48, 0.38, SUIT, -0.3, 0.62, 0); torso.rotation.z = 0.2;
-    const legL = box(0.56, 0.13, 0.14, SUIT, 0.1, 0.36, -0.15), legR = box(0.56, 0.13, 0.14, SUIT, 0.1, 0.36, 0.15);
+    // tulum: kemer, omuzluk, boyunluk ve kask desenine uyan süsler
+    const ACC = { serit: 0xf4f4ff, alev: 0xff9f1c, simsek: 0xffe156, dama: 0xf4f4ff, yildiz: 0xffe156 }[p.pattern], AM = ACC == null ? PAINT2 : tm(ACC);
+    const tk = [box(0.26, 0.48, 0.38, SUIT, 0, 0, 0), bx(0.27, 0.06, 0.39, M.glove, 0, -0.2, 0), bx(0.2, 0.09, 0.46, PAINT2, -0.01, 0.215, 0), bx(0.19, 0.06, 0.26, M.dark, 0, 0.275, 0)];
+    if (ACC != null) tk.push(bx(0.02, 0.1, 0.3, AM, -0.132, 0.15, 0));                               // sırtta, koltuğun üstünden görünen şerit
+    if (p.pattern === 'serit') tk.push(bx(0.02, 0.36, 0.08, AM, 0.132, 0.02, 0), bx(0.2, 0.36, 0.012, AM, 0, 0.02, 0.192), bx(0.2, 0.36, 0.012, AM, 0, 0.02, -0.192));
+    else if (p.pattern === 'alev') tk.push(bx(0.02, 0.12, 0.3, AM, 0.132, -0.1, 0), bx(0.022, 0.1, 0.1, tm(0xffe156), 0.133, 0, -0.08), bx(0.022, 0.14, 0.1, tm(0xffe156), 0.133, 0.02, 0.06));
+    else if (p.pattern === 'simsek') { const z = bx(0.02, 0.4, 0.07, AM, 0.132, 0.02, 0); z.rotation.x = 0.5; tk.push(z); }
+    else if (p.pattern === 'dama') { for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) tk.push(bx(0.02, 0.08, 0.08, (a + b) % 2 ? M.glove : M.white, 0.132, 0.1 - a * 0.08, -0.08 + b * 0.08)); }
+    else if (p.pattern === 'yildiz') { const z = bx(0.02, 0.16, 0.16, AM, 0.132, 0.04, 0); z.rotation.x = Math.PI / 4; tk.push(z); }
+    const torso = grp(-0.3, 0.62, 0, ...tk); torso.rotation.z = 0.2;
+    const leg = z => grp(0.1, 0.36, z, box(0.56, 0.13, 0.14, SUIT, 0, 0, 0), bx(0.13, 0.14, 0.15, PAINT2, 0.03, 0.002, 0), bx(0.26, 0.012, 0.05, AM, 0.14, 0.068, 0));
+    const legL = leg(-0.15), legR = leg(0.15);
     legL.rotation.z = legR.rotation.z = 0.14;
     const footL = box(0.1, 0.2, 0.12, M.glove, 0.4, 0.42, -0.15), footR = box(0.1, 0.2, 0.12, M.glove, 0.4, 0.42, 0.15);
-    const armL = box(0.46, 0.09, 0.09, SUIT, -0.03, 0.77, -0.19), armR = box(0.46, 0.09, 0.09, SUIT, -0.03, 0.77, 0.19);
+    const soles = [bx(0.11, 0.03, 0.125, M.white, 0.4, 0.312, -0.15), bx(0.11, 0.03, 0.125, M.white, 0.4, 0.312, 0.15)];
+    const arm = z => grp(-0.03, 0.77, z, box(0.46, 0.09, 0.09, SUIT, 0, 0, 0), bx(0.07, 0.1, 0.1, M.white, 0.17, 0, 0), bx(0.11, 0.1, 0.1, PAINT2, -0.09, 0, 0), bx(0.2, 0.012, 0.05, AM, 0.03, 0.047, 0));
+    const armL = arm(-0.19), armR = arm(0.19);
     armL.rotation.set(0, -0.12, -0.08); armR.rotation.set(0, 0.12, -0.08);
     const swPivot = new THREE.Group(); swPivot.position.set(0.21, 0.75, 0); swPivot.rotation.z = -0.9;
     const sw = new THREE.Group();
@@ -154,13 +204,15 @@ const Cars = (() => {
     visor.rotation.y = Math.PI / 2; visor.scale.setScalar(1.07);
     const shine = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.03), new THREE.MeshBasicMaterial({ color: 0xffffff }));
     shine.position.set(0.2, 0.05, -0.06); shine.rotation.y = Math.PI / 2 - 0.3;
-    helmetLean.add(hm, visor, shine);
+    // kask: tepe yüzgeci, çene havalığı, arka kanat
+    helmetLean.add(hm, visor, shine, bx(0.24, 0.05, 0.03, PAINT, -0.03, 0.2, 0), bx(0.05, 0.07, 0.17, M.dark, 0.18, -0.1, 0), bx(0.05, 0.03, 0.2, PAINT2, -0.2, 0.03, 0));
     const slime = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 7), SLIME); slime.scale.set(1.2, 0.5, 1.15); slime.position.set(-0.3, 1.2, 0); slime.visible = false;
     const slime2 = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), SLIME); slime2.position.set(0.3, -0.4, 0.2); slime.add(slime2);
-    driver.add(torso, legL, legR, footL, footR, armL, armR, swPivot, helmetPivot, slime);
+    driver.add(torso, legL, legR, footL, footR, ...soles, armL, armR, swPivot, helmetPivot, slime);
     // Çizim çağrılarını azalt: her parçanın içindeki kutular malzemeye göre tek geometride birleşir.
     // Kol, bacak, direksiyon ve kask hareket ettiği için kendi başlarına kalır.
     [armL, armR, legL, legR, swPivot, helmetPivot].forEach(m => { m.userData.dyn = true; });
+    [armL, armR, legL, legR, helmetLean].forEach(g => fuseMeshes(g));
     for (const key in pieces) if (key[0] !== 'w') fuseMeshes(pieces[key]);
     wheels.forEach(w => fuseMeshes(w.spin));
     fuseMeshes(sw); fuseMeshes(driver);
@@ -178,7 +230,7 @@ const Cars = (() => {
     (target || scene).add(root);
     const limbs = [armL, armR, legL, legR].map(m => ({ m, r0: m.rotation.clone() }));
     const car = { id, root, tilt, kart, driver, dpiv, limbs, shadow, under, pieces, wheels, slime, label, sw, helmetLean, deform, camberW, toeW, paint: PAINT,
-      dmg: 0, mask: 0, dents: 0, detached: {}, exploded: false, spin: 0, tum: 0, tdir: R() < 0.5 ? -1 : 1, limp: false, inks: [], inkOn: true, boing: 0 };
+      dmg: 0, mask: 0, dents: 0, detached: {}, exploded: false, spin: 0, tum: 0, tdir: R() < 0.5 ? -1 : 1, limp: false, inks: [], inkOn: true, boing: 0, disc, heat: 0, heatShown: 0, pSp: 0 };
     root.traverse(o => { if (o.userData.ink) car.inks.push(o); });
     car.setDamage = d => setDamage(car, d);
     return car;
@@ -498,6 +550,12 @@ const Cars = (() => {
       if (low < 0) y -= low;
     }
     if (car.boing > 0) { car.boing = Math.max(0, car.boing - (o.dt || 0.016) * 2.6); shapeKart(car); }
+    // fren diski: hız sertçe düşerken ısınır, kızarır; sonra soğur
+    if (o.dt > 0) {
+      const acc = (o.speed - car.pSp) / o.dt; car.pSp = o.speed;
+      car.heat = Math.max(0, Math.min(1, car.heat + (acc < -260 && o.speed > 60 && o.h < 2 ? 2.4 : -0.6) * o.dt));
+      if (Math.abs(car.heat - car.heatShown) > 0.02) { const h = car.heatShown = car.heat; car.disc.material.color.setRGB(0.09 + h * 2.6, 0.1 + h * 0.75, 0.25 - h * 0.15); }
+    }
     car.tilt.position.y = y + ROAD_Y;
     car.tilt.rotation.set(rx, 0, rz, 'YXZ');
     car.spin += o.speed * S * o.dt;
@@ -525,61 +583,109 @@ const Cars = (() => {
 })();
 
 // ---------- Parçacıklar ----------
+// Bütün parçacıklar tek geometride durur ve tek çizimde çıkar: ekranda kaç tane olursa olsun yükü aynıdır.
+// Toplamalı (ışık) ve örtücü (duman) parçacıklar aynı çizimde karışabilsin diye renk önceden alfa ile çarpılır.
 const Fx = (() => {
-  const scene = City.scene, pool = [], live = [];
+  const scene = City.scene, MAX = 720, live = [], free = [];
   const HDR = (hex, k) => new THREE.Color(hex).multiplyScalar(k);
+  // doku atlası: ışık topu | duman | yıldız | çizgi
+  const ATLAS = canvasTex(512, 128, c => {
+    c.drawImage(GLOW.image, 0, 0, 128, 128); c.drawImage(PUFF.image, 128, 0, 128, 128); c.drawImage(STAR.image, 264, 8, 112, 112);
+    c.translate(448, 64); c.scale(1, 0.16);
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, 60); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.5, 'rgba(255,255,255,.6)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g; c.fillRect(-62, -380, 124, 760);
+  });
+  // st: hız yönünde uzama (kıvılcım ve hız çizgileri iz bırakır gibi görünür)
   const TYPES = {
-    smoke: { color: HDR(0x8a8ab8, 1), map: PUFF, add: false, op: 0.7 },
-    tire: { color: HDR(0xf4f4ff, 1), map: PUFF, add: false, op: 0.8 },
-    spark: { color: HDR(0xffc04a, 2.2), map: STAR, add: true, op: 1 },
-    slime: { color: HDR(0x7dff3a, 1.5), map: GLOW, add: true, op: 0.9 },
-    water: { color: HDR(0xbfe8ff, 1), map: PUFF, add: false, op: 0.85 },
-    fire: { color: HDR(0xff6a1a, 1.1), map: GLOW, add: true, op: 0.7 },
-    boom: { color: HDR(0xffe9a0, 1.3), map: GLOW, add: true, op: 0.8 },
+    smoke: { color: HDR(0x8a8ab8, 1), cell: 1, add: 0, op: 0.7, st: 0 },
+    tire: { color: HDR(0xf4f4ff, 1), cell: 1, add: 0, op: 0.8, st: 0 },
+    spark: { color: HDR(0xffc04a, 2.2), cell: 2, add: 1, op: 1, st: 0.1 },
+    slime: { color: HDR(0x7dff3a, 1.5), cell: 0, add: 1, op: 0.9, st: 0 },
+    water: { color: HDR(0xbfe8ff, 1), cell: 1, add: 0, op: 0.85, st: 0 },
+    fire: { color: HDR(0xff6a1a, 1.1), cell: 0, add: 1, op: 0.7, st: 0 },
+    boom: { color: HDR(0xffe9a0, 1.3), cell: 0, add: 1, op: 0.8, st: 0 },
+    mist: { color: HDR(0xdcebff, 1), cell: 0, add: 0, op: 0.2, st: 0 },
+    streak: { color: HDR(0xcfeaff, 1.5), cell: 3, add: 1, op: 0.7, st: 0.22 },
   };
-  for (let i = 0; i < 520; i++) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, transparent: true, depthWrite: false }));
-    s.visible = false; scene.add(s); pool.push(s);
-  }
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  const attr = (name, n) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(MAX * n), n); a.setUsage(THREE.DynamicDrawUsage); geo.setAttribute(name, a); return a; };
+  const aPos = attr('iPos', 3), aPar = attr('iPar', 4), aCol = attr('iCol', 4), aVel = attr('iVel', 4);
+  geo.instanceCount = 0;
+  const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+    uniforms: { map: { value: ATLAS }, uFog: { value: new THREE.Vector2(scene.fog.near, scene.fog.far) } },
+    vertexShader: `
+      attribute vec3 iPos; attribute vec4 iPar; attribute vec4 iCol; attribute vec4 iVel;
+      uniform vec2 uFog;
+      varying vec2 vUv; varying vec4 vCol; varying float vAdd;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
+        float c = cos(iPar.y), s = sin(iPar.y);
+        vec2 q = vec2(position.x * c - position.y * s, position.x * s + position.y * c) * iPar.x;
+        if (iVel.w > 0.0) {
+          vec2 vv = (modelViewMatrix * vec4(iVel.xyz, 0.0)).xy;
+          float l = length(vv);
+          if (l > 0.01) { vec2 d = vv / l; q = d * (position.x * iPar.x * (1.0 + l * iVel.w)) + vec2(-d.y, d.x) * (position.y * iPar.x); }
+        }
+        mv.xy += q;
+        gl_Position = projectionMatrix * mv;
+        vUv = vec2((iPar.z + uv.x) * 0.25, uv.y);
+        vCol = vec4(iCol.rgb, iCol.a * (1.0 - smoothstep(uFog.x, uFog.y, -mv.z)));
+        vAdd = iPar.w;
+      }`,
+    fragmentShader: `
+      uniform sampler2D map;
+      varying vec2 vUv; varying vec4 vCol; varying float vAdd;
+      void main() {
+        vec4 t = texture2D(map, vUv);
+        float a = t.a * vCol.a;
+        vec4 col = linearToOutputTexel(vec4(t.rgb * vCol.rgb, 1.0));
+        gl_FragColor = vec4(col.rgb * a, a * (1.0 - vAdd));
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  }));
+  mesh.frustumCulled = false; mesh.renderOrder = 5; mesh.visible = false; scene.add(mesh);
+  const tmpC = new THREE.Color();
   let fxScale = 1;
   function emit(type, pos, n, o) {
     o = o || {};
     const T = TYPES[type];
     if (fxScale < 1) { n *= fxScale; n = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); }
     for (let i = 0; i < n; i++) {
-      const s = pool.pop() || (live.length ? live.shift().s : null);
-      if (!s) return;
-      s.material.map = T.map;
-      if (o.color) s.material.color.setHex(o.color).multiplyScalar(2); else s.material.color.copy(T.color);
-      s.material.blending = T.add ? THREE.AdditiveBlending : THREE.NormalBlending;
-      s.material.opacity = T.op;
-      s.material.rotation = Math.random() * 6.28;
-      s.visible = true;
-      const sd = o.spread == null ? 0.4 : o.spread;
-      s.position.set(pos.x + (Math.random() - 0.5) * sd, pos.y + (Math.random() - 0.5) * sd, pos.z + (Math.random() - 0.5) * sd);
-      const sp = o.speed == null ? 3 : o.speed;
-      const p = {
-        s, type, life: 0, max: (o.life || 0.8) * (0.7 + Math.random() * 0.6),
-        vx: (o.vx || 0) + (Math.random() - 0.5) * sp * 2, vy: (o.vy || 0) + Math.random() * sp * (o.up == null ? 1 : o.up), vz: (o.vz || 0) + (Math.random() - 0.5) * sp * 2,
-        size: (o.size || 0.6) * (0.7 + Math.random() * 0.6), grow: o.grow == null ? 1 : o.grow, g: o.g == null ? 0 : o.g,
-      };
-      s.scale.setScalar(p.size);
+      const p = live.length >= MAX ? live.shift() : free.pop() || {};
+      const sd = o.spread == null ? 0.4 : o.spread, sp = o.speed == null ? 3 : o.speed;
+      const c = o.color ? tmpC.setHex(o.color).multiplyScalar(2) : T.color;
+      p.T = T; p.r = c.r; p.g2 = c.g; p.b = c.b; p.rot = T.st || o.st ? 0 : Math.random() * 6.28; p.st = o.st == null ? T.st : o.st;
+      p.x = pos.x + (Math.random() - 0.5) * sd; p.y = pos.y + (Math.random() - 0.5) * sd; p.z = pos.z + (Math.random() - 0.5) * sd;
+      p.life = 0; p.max = (o.life || 0.8) * (0.7 + Math.random() * 0.6);
+      p.vx = (o.vx || 0) + (Math.random() - 0.5) * sp * 2; p.vy = (o.vy || 0) + Math.random() * sp * (o.up == null ? 1 : o.up); p.vz = (o.vz || 0) + (Math.random() - 0.5) * sp * 2;
+      p.size = (o.size || 0.6) * (0.7 + Math.random() * 0.6); p.grow = o.grow == null ? 1 : o.grow; p.g = o.g == null ? 0 : o.g;
       live.push(p);
     }
   }
   function step(dt) {
-    for (let i = live.length - 1; i >= 0; i--) {
+    const P = aPos.array, A = aPar.array, C = aCol.array, V = aVel.array;
+    let n = 0;
+    for (let i = 0; i < live.length; i++) {
       const p = live[i];
       p.life += dt;
-      if (p.life >= p.max) { p.s.visible = false; pool.push(p.s); live.splice(i, 1); continue; }
+      if (p.life >= p.max) { free.push(p); continue; }
       p.vy -= p.g * dt;
-      p.s.position.x += p.vx * dt; p.s.position.y += p.vy * dt; p.s.position.z += p.vz * dt;
-      if (p.s.position.y < 0.05) { p.s.position.y = 0.05; p.vy = Math.abs(p.vy) * 0.3; }
-      const k = p.life / p.max, T = TYPES[p.type];
-      p.s.scale.setScalar(Math.max(0.01, p.size * (1 + p.grow * k)));
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      if (p.y < 0.05) { p.y = 0.05; p.vy = Math.abs(p.vy) * 0.3; }
+      const k = p.life / p.max, T = p.T, n3 = n * 3, n4 = n * 4;
+      live[n] = p;
+      P[n3] = p.x; P[n3 + 1] = p.y; P[n3 + 2] = p.z;
+      A[n4] = Math.max(0.01, p.size * (1 + p.grow * k)); A[n4 + 1] = p.rot; A[n4 + 2] = T.cell; A[n4 + 3] = T.add;
       // anime dumanı: sona kadar opak kalır, sonra hızla söner
-      p.s.material.opacity = T.add ? T.op * (1 - k) : T.op * Math.min(1, (1 - k) * 3);
+      C[n4] = p.r; C[n4 + 1] = p.g2; C[n4 + 2] = p.b; C[n4 + 3] = T.add ? T.op * (1 - k) : T.op * Math.min(1, (1 - k) * 3);
+      V[n4] = p.vx; V[n4 + 1] = p.vy; V[n4 + 2] = p.vz; V[n4 + 3] = p.st;
+      n++;
     }
+    live.length = n; geo.instanceCount = n; mesh.visible = n > 0;
+    if (n) aPos.needsUpdate = aPar.needsUpdate = aCol.needsUpdate = aVel.needsUpdate = true;
   }
   // manga ses yazıları: GÜM! ÇAT!
   const onoTex = {}, onos = [];
@@ -606,9 +712,9 @@ const Fx = (() => {
       if (o.t > 0.85) { scene.remove(o.s); o.s.material.dispose(); onos.splice(i, 1); }
     }
   }
-  function clear() { for (const p of live) { p.s.visible = false; pool.push(p.s); } live.length = 0; for (const o of onos) { scene.remove(o.s); o.s.material.dispose(); } onos.length = 0; }
+  function clear() { live.length = 0; geo.instanceCount = 0; mesh.visible = false; for (const o of onos) { scene.remove(o.s); o.s.material.dispose(); } onos.length = 0; }
   return {
-    emit, ono, clear,
+    emit, ono, clear, get count() { return live.length; },
     setScale(k) { fxScale = k; },
     step(dt) { step(dt); stepOno(dt); },
     sparks(pos, n) { emit('spark', pos, n, { speed: 6, up: 1.5, g: 20, size: 0.4, grow: -0.6, life: 0.5 }); },
@@ -622,7 +728,7 @@ const Fx = (() => {
 
 // ---------- Fren / kayma izleri ----------
 const Skids = (() => {
-  const N = 1200, geo = new THREE.PlaneGeometry(0.2, 0.5).rotateX(-Math.PI / 2);
+  const N = 1200, geo = new THREE.PlaneGeometry(0.25, 0.5).rotateX(-Math.PI / 2);
   const mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: 0x0b0820, transparent: true, opacity: 0.6, depthWrite: false }), N);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(1, 1, 1), zero = new THREE.Matrix4().makeScale(0, 0, 0);
   for (let i = 0; i < N; i++) mesh.setMatrixAt(i, zero);

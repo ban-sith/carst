@@ -91,6 +91,7 @@ const Snd = (() => {
     whoosh(k) { noise({ d: 0.45, v: 0.16 * k, f: 300, f2: 1800, type: 'bandpass', q: 1.2, attack: 0.15 }); },
     fire(k) { noise({ d: 0.5, v: 0.2 * k, f: 400, f2: 1100, attack: 0.1 }); },
     splash(k) { noise({ d: 0.45, v: 0.25 * k, f: 2600, f2: 500, attack: 0.05 }); },
+    thunder(k) { noise({ d: 2.4, v: 0.12 * k, f: 240, f2: 70, attack: 0.35 }); tone({ f: 56, f2: 36, d: 1.7, v: 0.09 * k, type: 'sine' }); },
     rumble(k) { tone({ f: 62, f2: 48, d: 0.07, v: 0.22 * k, type: 'triangle' }); },
     beep() { tone({ f: 392, d: 0.22, v: 0.16 }); tone({ f: 784, d: 0.22, v: 0.04 }); },
     go() { tone({ f: 784, d: 0.5, v: 0.18 }); tone({ f: 1175, d: 0.5, v: 0.06 }); },
