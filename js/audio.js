@@ -97,6 +97,10 @@ const Snd = (() => {
     lap() { [523, 659, 784].forEach((f, i) => tone({ f, d: 0.16, v: 0.1, type: 'triangle', at: i * 0.09 })); },
     finish() { [523, 659, 784, 1047].forEach((f, i) => tone({ f, d: 0.3, v: 0.12, type: 'triangle', at: i * 0.13 })); },
     applause() { for (let i = 0; i < 50; i++) noise({ d: 0.05, v: 0.1, f: 1800 + Math.random() * 1500, type: 'bandpass', q: 0.7, at: Math.random() * 2 }); },
+    // turbo: kısa bir üfleme ve yükselen ton
+    boost(k) { noise({ d: 0.5, v: 0.2 * k, f: 500, f2: 2600, type: 'bandpass', q: 1.4, attack: 0.04 }); tone({ f: 180, f2: 520, d: 0.35, v: 0.09 * k, type: 'triangle' }); },
+    // yanlama doldu
+    charge(k) { tone({ f: k > 1 ? 1175 : 880, d: 0.12, v: 0.07, type: 'triangle' }); tone({ f: k > 1 ? 1568 : 1175, d: 0.16, v: 0.05, type: 'triangle', at: 0.06 }); },
     ding(k) { tone({ f: 988, d: 0.22, v: 0.09 * k, type: 'triangle' }); tone({ f: 1319, d: 0.28, v: 0.07 * k, type: 'triangle', at: 0.08 }); },
     click() { tone({ f: 600, d: 0.05, v: 0.07, type: 'triangle' }); },
   };

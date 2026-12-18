@@ -62,9 +62,21 @@ const TR = (() => {
     }
     return { i: ri, t: rt, x: rx, y: ry, d: Math.sqrt(best) };
   }
+  // bilinen bir noktanın yakınında arama (parçalar için ucuz); çok uzaklaştıysa baştan arar
+  function nearestAt(px, py, hint) {
+    let best = Infinity, ri = 0, rt = 0, rx = 0, ry = 0;
+    for (let k = -9; k <= 9; k++) {
+      const i = (hint + k + n) % n, j = (i + 1) % n;
+      const ax = X[i], ay = Y[i], ex = X[j] - ax, ey = Y[j] - ay, L = ex * ex + ey * ey || 1;
+      let t = ((px - ax) * ex + (py - ay) * ey) / L; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = ax + ex * t, qy = ay + ey * t, d = (px - qx) * (px - qx) + (py - qy) * (py - qy);
+      if (d < best) { best = d; ri = i; rt = t; rx = qx; ry = qy; }
+    }
+    return best > 200 * 200 ? nearest(px, py) : { i: ri, t: rt, x: rx, y: ry, d: Math.sqrt(best) };
+  }
   // yolun sol tarafına doğru normal
   const nrm = i => [-Math.sin(ang[i]), Math.cos(ang[i])];
-  return { x: X, y: Y, n, step, ang, nearest, nearestIdx, nrm, world };
+  return { x: X, y: Y, n, step, ang, nearest, nearestAt, nearestIdx, nrm, world };
 })();
 const WORLD = TR.world;
 

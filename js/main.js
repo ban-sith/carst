@@ -225,8 +225,11 @@
   }
   $('bMusic').addEventListener('click', () => { Snd.ensure(); Snd.toggle('music'); soundUI(); });
   $('bSfx').addEventListener('click', () => { Snd.ensure(); Snd.toggle('sfx'); soundUI(); });
-  const gfxUI = () => { $('bGfx').textContent = 'Grafik: ' + (City.quality === 'high' ? 'yüksek' : 'hızlı'); };
-  $('bGfx').addEventListener('click', () => { City.setQuality(City.quality === 'high' ? 'low' : 'high'); gfxUI(); toast(City.quality === 'high' ? 'Parlama efektleri açık' : 'Hızlı mod: zayıf bilgisayarlar için'); });
+  const GFX = { auto: 'otomatik', high: 'yüksek', low: 'hızlı', min: 'en hızlı' };
+  const GFX_TIP = { auto: 'Otomatik: oyun takılırsa görüntü kendiliğinden sadeleşir', high: 'Yüksek: parlama efektleri hep açık', low: 'Hızlı: parlama kapalı', min: 'En hızlı: zayıf bilgisayarlar için düşük çözünürlük' };
+  const gfxUI = () => { $('bGfx').textContent = 'Grafik: ' + GFX[City.quality] + (City.quality === 'auto' && City.level > 0 ? ' (' + (5 - City.level) + '/5)' : ''); };
+  $('bGfx').addEventListener('click', () => { City.setQuality(City.MODES[(City.MODES.indexOf(City.quality) + 1) % City.MODES.length]); gfxUI(); toast(GFX_TIP[City.quality]); });
+  City.onLevel = gfxUI;
   gfxUI();
   soundUI();
   addEventListener('pointerdown', () => Snd.ensure());

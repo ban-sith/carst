@@ -1,2 +1,4 @@
 .claude/
 audio/src/
+node_modules/
+.wrangler/

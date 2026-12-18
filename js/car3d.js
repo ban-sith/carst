@@ -86,7 +86,9 @@ const Cars = (() => {
     const p = profile, R = rng(hashStr(id + p.name));
     const PAINT = toon(p.color), PAINT2 = toon(darker(p.color, 0.62)), SUIT = toon(darker(p.color, 0.8));
     const root = new THREE.Group(), tilt = new THREE.Group(), kart = new THREE.Group(), driver = new THREE.Group();
-    root.add(tilt); tilt.add(kart, driver);
+    // sürücü gövdesinin ortasından döner: kazada takla atabilsin
+    const dpiv = new THREE.Group(); dpiv.position.set(-0.22, 0.55, 0); driver.position.set(0.22, -0.55, 0); dpiv.add(driver);
+    root.add(tilt); tilt.add(kart, dpiv);
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: GLOW, color: 0x0b0820, transparent: true, opacity: 0.75, depthWrite: false }));
     shadow.position.y = 0.045; root.add(shadow);
     const under = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.6).rotateX(-Math.PI / 2), glowMat(p.color, 0.45));
@@ -165,28 +167,60 @@ const Cars = (() => {
     const camberW = (R() * 4) | 0, toeW = (camberW + 1 + ((R() * 3) | 0)) % 4;
 
     (target || scene).add(root);
-    const car = { id, root, tilt, kart, driver, shadow, under, pieces, wheels, slime, label, sw, helmetLean, deform, camberW, toeW, dmg: 0, detached: {}, exploded: false, spin: 0 };
+    const limbs = [armL, armR, legL, legR].map(m => ({ m, r0: m.rotation.clone() }));
+    const car = { id, root, tilt, kart, driver, dpiv, limbs, shadow, under, pieces, wheels, slime, label, sw, helmetLean, deform, camberW, toeW, paint: PAINT,
+      dmg: 0, mask: 0, dents: 0, detached: {}, exploded: false, spin: 0, tum: 0, tdir: R() < 0.5 ? -1 : 1, limp: false, inks: [], inkOn: true };
+    root.traverse(o => { if (o.userData.ink) car.inks.push(o); });
     car.setDamage = d => setDamage(car, d);
     return car;
   }
 
-  // hasar arttıkça sırayla kopan parçalar; en sonda sol ön teker de gider
-  const ORDER = ['fbumper', 'podL', 'nassau', 'podR', 'rbumper', 'nose', 'exhaust', 'tank', null, 'wFL'];
+  // Hasar: her sert darbede, çarpmanın geldiği yöne en yakın parça kopar ve o taraf ezilir.
+  // Sol ön teker en son gider. Durum tek sayıya sığar (hasar | kopanlar | ezikler) ve ağdan öyle gider.
+  const PARTS = ['fbumper', 'podL', 'nassau', 'podR', 'rbumper', 'nose', 'exhaust', 'tank', 'wFL'];
+  const PPOS = { fbumper: [1.25, 0], podL: [0.1, -0.5], nassau: [0.54, 0], podR: [0.1, 0.5], rbumper: [-0.98, 0], nose: [0.98, 0], exhaust: [-0.72, 0.45], tank: [0.3, 0], wFL: [0.82, -0.56] };
   const MAXDMG = 12;
-  function setDamage(car, d) {
-    const gone = [];
-    for (let i = 0; i < ORDER.length; i++) {
-      const k = ORDER[i];
-      if (k && d >= i + 1 && !car.detached[k]) { car.detached[k] = true; if (car.pieces[k].visible) gone.push(car.pieces[k]); car.pieces[k].visible = false; }
+  function pickPart(car, d, dir) {
+    let best = -1, bs = -1e9;
+    for (let i = 0; i < PARTS.length; i++) {
+      if (car.mask & (1 << i)) continue;
+      const k = PARTS[i];
+      if (k === 'wFL') { if (d < 10) continue; } else if (d > 8) continue;
+      const p = PPOS[k], sc = dir ? p[0] * dir[0] + p[1] * dir[1] - i * 0.01 : -i;
+      if (sc > bs) { bs = sc; best = i; }
     }
-    car.dmg = d;
-    const e = Math.min(1, d / 9);
+    return best;
+  }
+  // dir: kartın kendi ekseninde darbenin geldiği yön [ileri, sağ]; bilinmiyorsa null
+  function hit(car, d, dir) {
+    const i = pickPart(car, d, dir);
+    let mask = car.mask, dents = car.dents;
+    if (i >= 0) mask |= 1 << i;
+    if (dir) {
+      const sh = dir[0] > 0.5 ? 0 : dir[1] < -0.5 ? 2 : dir[1] > 0.5 ? 4 : -1;
+      if (sh >= 0 && ((dents >> sh) & 3) < 3) dents += 1 << sh;
+    }
+    return apply(car, d, mask, dents);
+  }
+  const pack = car => car.dmg | (car.mask << 4) | (car.dents << 13);
+  const setState = (car, pk) => apply(car, Math.min(MAXDMG, pk & 15), (pk >> 4) & 511, (pk >> 13) & 63);
+  function setDamage(car, d) { let gone = []; for (let x = car.dmg + 1; x <= d; x++) gone = gone.concat(hit(car, x, null)); return gone; }
+  function apply(car, d, mask, dents) {
+    const gone = [];
+    for (let i = 0; i < PARTS.length; i++) {
+      const k = PARTS[i];
+      if ((mask & (1 << i)) && !car.detached[k]) { car.detached[k] = true; if (car.pieces[k].visible) gone.push(car.pieces[k]); car.pieces[k].visible = false; }
+    }
+    car.dmg = d; car.mask = mask; car.dents = dents;
+    const e = Math.min(1, d / 9), eF = Math.max(e * 0.3, (dents & 3) / 3), eL = Math.max(e * 0.3, ((dents >> 2) & 3) / 3), eR = Math.max(e * 0.3, ((dents >> 4) & 3) / 3);
     for (const f of car.deform) {
       const m = f.m, amp = f.k === 'floor' ? 0.1 : f.k === 'helmet' ? 0.4 : f.k === 'seat' ? 0.25 : f.k === 'engine' ? 0.3 : 0.6;
       m.rotation.set(f.r0.x + f.rx * amp * e, f.r0.y + f.ry * amp * e, f.r0.z + f.rz * amp * e);
       m.position.set(f.p0.x + f.ry * 0.07 * e, f.p0.y + Math.abs(f.rz) * 0.05 * e, f.p0.z + f.rx * 0.07 * e);
-      if (f.k === 'nose') { m.scale.set(1 - 0.4 * e, 1 + 0.35 * e, 1 + 0.15 * e); m.position.x -= 0.14 * e; }
-      if (f.k === 'podL' || f.k === 'podR') m.scale.set(1 - 0.25 * e, 1 + 0.3 * e, 1);
+      if (f.k === 'nose') { m.scale.set(1 - 0.45 * eF, 1 + 0.4 * eF, 1 + 0.15 * eF); m.position.x -= 0.16 * eF; }
+      if (f.k === 'fbumper') { m.scale.set(1, 1 + 0.25 * eF, 1 - 0.12 * eF); m.position.x -= 0.1 * eF; }
+      if (f.k === 'podL') { m.scale.set(1 - 0.2 * eL, 1 + 0.35 * eL, 1 - 0.3 * eL); m.position.z += 0.07 * eL; }
+      if (f.k === 'podR') { m.scale.set(1 - 0.2 * eR, 1 + 0.35 * eR, 1 - 0.3 * eR); m.position.z -= 0.07 * eR; }
       if (f.k === 'floor') m.scale.set(1, 1, 1 + 0.06 * e);
     }
     car.wheels.forEach((w, i) => {
@@ -198,8 +232,17 @@ const Cars = (() => {
   }
 
   // ---------- Kopan ve dağılan parçalar ----------
+  // Parçalar bariyerlerden seker, yerde sürünüp takla atar; tekerler kendi başına yuvarlanıp gider.
+  // Kopan parçalar bir süre yolda kalır: üstünden geçen kart onları tekmeler.
   const debris = [];
-  const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+  let maxDebris = 220, junkScale = 1, inkDist = 60;
+  const WALL = HW - 6;
+  const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _e = new THREE.Euler(), _q2 = new THREE.Quaternion();
+  const rnd = () => Math.random() - 0.5;
+  function push(d) {
+    debris.push(d);
+    while (debris.length > maxDebris) { const x = debris.shift(); scene.remove(x.m); if (x.temp && x.car) finish(x); }
+  }
   function spawn(node, vel, o) {
     node.updateWorldMatrix(true, true);
     node.getWorldPosition(_v); node.getWorldQuaternion(_q); node.getWorldScale(_s);
@@ -209,14 +252,32 @@ const Cars = (() => {
     c.position.copy(_v); c.quaternion.copy(_q); c.scale.copy(_s);
     scene.add(c);
     const k = o.burst || 1, wheel = !!o.wheel;
-    debris.push(Object.assign({
-      m: c, vx: vel.x * 0.9 + (Math.random() - 0.5) * 7 * k, vy: (3.5 + Math.random() * 5.5) * k, vz: vel.z * 0.9 + (Math.random() - 0.5) * 7 * k,
-      ax: (Math.random() - 0.5) * 16, ay: (Math.random() - 0.5) * 12, az: (Math.random() - 0.5) * 16, life: 0, s0: _s.x, wheel, rest: wheel ? 0.62 : 0.4,
+    // parça, kartın ortasından dışarı doğru fırlar
+    let ox = 0, oz = 0;
+    if (o.car) { ox = _v.x - o.car.root.position.x; oz = _v.z - o.car.root.position.z; const l = Math.hypot(ox, oz) || 1; ox = ox / l * 3.2; oz = oz / l * 3.2; }
+    push(Object.assign({
+      m: c, vx: vel.x * 0.9 + ox + rnd() * 6 * k, vy: (3.5 + Math.random() * 5.5) * k, vz: vel.z * 0.9 + oz + rnd() * 6 * k,
+      ax: rnd() * 16, ay: rnd() * 12, az: rnd() * 16, life: 0, sc: _s.clone(), wheel, rad: wheel ? 0.22 : 0.12, rest: wheel ? 0.62 : 0.4, kcd: 0, rollA: 0, curve: rnd() * 0.5,
     }, o));
-    while (debris.length > 220) { const d = debris.shift(); scene.remove(d.m); if (d.temp && d.car) finish(d); }
   }
   function finish(d) { const src = d.car.pieces[d.key]; if (src) src.visible = !d.car.detached[d.key]; }
   function detach(node, vel) { spawn(node, vel, {}); }
+  // kazada etrafa saçılan ufak kırıklar: kaporta kıymıkları ve cıvatalar
+  const SHARD = new THREE.BoxGeometry(1, 1, 1), BOLT = new THREE.CylinderGeometry(0.045, 0.045, 0.12, 6);
+  function junk(car, vel, n) {
+    n = Math.round(n * junkScale);
+    const P = car.root.position;
+    for (let i = 0; i < n; i++) {
+      const bolt = Math.random() < 0.3;
+      const m = new THREE.Mesh(bolt ? BOLT : SHARD, bolt ? M.metal : Math.random() < 0.65 ? car.paint : M.dark);
+      if (!bolt) m.scale.set(0.1 + Math.random() * 0.24, 0.03 + Math.random() * 0.04, 0.07 + Math.random() * 0.16);
+      m.position.set(P.x + rnd() * 1.2, 0.3 + Math.random() * 0.6, P.z + rnd() * 1.2);
+      m.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6);
+      scene.add(m);
+      push({ m, vx: vel.x * 0.75 + rnd() * 12, vy: 3 + Math.random() * 7, vz: vel.z * 0.75 + rnd() * 12, ax: rnd() * 22, ay: rnd() * 16, az: rnd() * 22,
+        life: Math.random() * 2, sc: m.scale.clone(), wheel: false, rad: 0.05, rest: 0.45, kcd: 0, rollA: 0, curve: 0 });
+    }
+  }
   // tam dağılma: sürücü ve direksiyon dışında her şey etrafa saçılır
   function explode(car, vel) {
     if (car.exploded) return;
@@ -237,18 +298,36 @@ const Cars = (() => {
     for (const d of debris) if (d.car === car && d.temp && !d.ret) { d.ret = true; d.rt = -i * 0.04; i++; }
     return i;
   }
+  // (x, y) noktasındaki kart yerdeki parçalara çarptı mı? Çarptıysa parçalar savrulur.
+  function kick(x, y, r, vx, vy) {
+    const X = x * S, Z = y * S, R2 = (r * S + 0.3) ** 2, VX = vx * S, VZ = vy * S;
+    let any = false;
+    for (const d of debris) {
+      if (d.ret || d.kcd > 0 || d.life < 0.5) continue;
+      const p = d.m.position;
+      if (p.y > 0.9) continue;
+      const dx = p.x - X, dz = p.z - Z, q = dx * dx + dz * dz;
+      if (q > R2) continue;
+      const l = Math.sqrt(q) || 1;
+      d.vx = VX * 1.15 + dx / l * 3.5; d.vz = VZ * 1.15 + dz / l * 3.5; d.vy = 2.5 + Math.random() * 3.5;
+      d.ax = rnd() * 18; d.ay = rnd() * 12; d.az = rnd() * 18; d.kcd = 0.4; d.out = false;
+      any = true;
+    }
+    return any;
+  }
   function stepDebris(dt) {
+    if (!(dt > 0)) return;
     for (let i = debris.length - 1; i >= 0; i--) {
-      const d = debris[i], m = d.m;
-      d.life += dt;
+      const d = debris[i], m = d.m, p = m.position;
+      d.life += dt; d.kcd -= dt;
       if (d.ret) {
         d.rt += dt * 2.8;
         if (d.rt > 0) {
           const src = d.car.pieces[d.key];
-          if (!d.p0) { d.p0 = m.position.clone(); d.q0 = m.quaternion.clone(); }
+          if (!d.p0) { d.p0 = p.clone(); d.q0 = m.quaternion.clone(); }
           src.getWorldPosition(_v); src.getWorldQuaternion(_q);
           const u = Math.min(1, d.rt), e = u * u * (3 - 2 * u);
-          m.position.lerpVectors(d.p0, _v, e); m.position.y += Math.sin(u * Math.PI) * 1.4;
+          p.lerpVectors(d.p0, _v, e); p.y += Math.sin(u * Math.PI) * 1.4;
           m.quaternion.slerpQuaternions(d.q0, _q, e);
           if (u >= 1) {
             scene.remove(m); debris.splice(i, 1); finish(d);
@@ -259,19 +338,74 @@ const Cars = (() => {
         }
       }
       d.vy -= 25 * dt;
-      m.position.x += d.vx * dt; m.position.y += d.vy * dt; m.position.z += d.vz * dt;
-      m.rotation.x += d.ax * dt; m.rotation.y += d.ay * dt; m.rotation.z += d.az * dt;
-      const floor = d.wheel ? 0.22 : 0.12;
-      if (m.position.y < floor) {
-        m.position.y = floor;
-        if (d.vy < -2) { d.vy *= -d.rest; d.vx *= 0.75; d.vz *= 0.75; d.ax *= 0.6; d.az *= 0.6; if (d.vy > 3) Fx.sparks(m.position, 3); }
-        else { d.vy = 0; const f = d.wheel ? 0.985 : 0.9; d.vx *= f; d.vz *= f; d.ax *= 0.85; d.ay *= 0.85; d.az *= 0.85; }
+      p.x += d.vx * dt; p.y += d.vy * dt; p.z += d.vz * dt;
+      const sp2 = d.vx * d.vx + d.vz * d.vz, sp = Math.sqrt(sp2);
+      // bariyerlerden sek (bariyerin üstünden aşan parça dışarıda kalır)
+      if (!d.out && sp2 > 0.05) {
+        const nr = d.ti == null ? TR.nearest(p.x / S, p.z / S) : TR.nearestAt(p.x / S, p.z / S, d.ti);
+        d.ti = nr.i;
+        if (nr.d > WALL) {
+          if (p.y > 2.2) d.out = true;
+          else {
+            const nx = (p.x / S - nr.x) / nr.d, nz = (p.z / S - nr.y) / nr.d, vn = d.vx * nx + d.vz * nz;
+            p.x = (nr.x + nx * WALL) * S; p.z = (nr.y + nz * WALL) * S;
+            if (vn > 0) { d.vx -= nx * vn * 1.55; d.vz -= nz * vn * 1.55; d.ay = -d.ay; d.curve = -d.curve; if (vn > 5) Fx.sparks(p, 2); }
+          }
+        }
       }
+      if (p.y <= d.rad) {
+        p.y = d.rad;
+        if (d.vy < -2.5) {
+          d.vy *= -d.rest; d.vx *= 0.8; d.vz *= 0.8; d.ax *= 0.7; d.az *= 0.7;
+          if (d.vy > 3) Fx.sparks(p, 2);
+        } else if (d.wheel) {
+          d.vy = 0; d.ax = d.ay = d.az = 0;
+          if (sp > 0.7) {
+            // teker dik durup yuvarlanır, hafif kavis çizer
+            const f = Math.exp(-0.32 * dt), ca = Math.cos(d.curve * dt), sa = Math.sin(d.curve * dt), vx = d.vx;
+            d.vx = (vx * ca - d.vz * sa) * f; d.vz = (vx * sa + d.vz * ca) * f;
+            d.rollA += sp * dt / d.rad;
+            _q2.setFromEuler(_e.set(0, Math.atan2(-d.vz, d.vx), -d.rollA));
+            m.quaternion.slerp(_q2, Math.min(1, dt * 12));
+          } else {
+            // durunca yan yatar
+            d.vx = d.vz = 0;
+            _e.setFromQuaternion(m.quaternion, 'YXZ');
+            _q2.setFromEuler(_e.set(Math.PI / 2, _e.y, 0, 'YXZ')); _e.order = 'XYZ';
+            m.quaternion.slerp(_q2, Math.min(1, dt * 7));
+            p.y = 0.12;
+          }
+        } else {
+          d.vy = 0;
+          const f = Math.exp(-2.4 * dt); d.vx *= f; d.vz *= f;
+          if (sp > 1) {
+            // sürünürken takla atar, arada zıplar
+            const g = Math.exp(-1.6 * dt); d.ax *= g; d.ay *= g; d.az *= g;
+            if (sp > 5 && Math.random() < dt * 4) d.vy = 1.5 + Math.random() * 2.5;
+          } else {
+            // durunca dümdüz yatar
+            d.ax = d.ay = d.az = 0; d.vx *= f; d.vz *= f;
+            _e.setFromQuaternion(m.quaternion, 'YXZ');
+            const flip = Math.abs(_e.x) > Math.PI / 2 ? Math.PI : 0;
+            _q2.setFromEuler(_e.set(flip, _e.y, 0, 'YXZ')); _e.order = 'XYZ';
+            m.quaternion.slerp(_q2, Math.min(1, dt * 8));
+          }
+        }
+      }
+      if (d.ax || d.ay || d.az) { m.rotation.x += d.ax * dt; m.rotation.y += d.ay * dt; m.rotation.z += d.az * dt; }
       if (!d.temp) {
-        if (d.life > 8) m.scale.setScalar(d.s0 * Math.max(0.01, 1 - (d.life - 8) / 1.5));
-        if (d.life > 9.5) { scene.remove(m); debris.splice(i, 1); }
+        if (d.life > 9) m.scale.copy(d.sc).multiplyScalar(Math.max(0.01, 1 - (d.life - 9) / 1.5));
+        if (d.life > 10.5) { scene.remove(m); debris.splice(i, 1); }
       } else if (d.life > 6 && !d.ret) { scene.remove(m); debris.splice(i, 1); finish(d); }
     }
+  }
+  // zayıf bilgisayarlarda uzak kartların mürekkep çizgileri çizilmez
+  function lod(car, cam) {
+    const dx = car.root.position.x - cam.x, dz = car.root.position.z - cam.z, on = dx * dx + dz * dz < inkDist * inkDist;
+    if (on !== car.inkOn) { car.inkOn = on; for (const o of car.inks) o.visible = on; }
+  }
+  function setLevel(l) {
+    maxDebris = [220, 220, 170, 120, 80][l] || 80; junkScale = [1, 1, 0.8, 0.6, 0.4][l] || 0.4; inkDist = [70, 70, 45, 28, 14][l] || 14;
   }
 
   // ---------- Her kare ----------
@@ -280,7 +414,30 @@ const Cars = (() => {
     car.root.position.set(o.x * S, 0, o.y * S);
     car.root.rotation.y = -o.a;
     let rx = o.roll - Math.max(-0.07, Math.min(0.07, lean * 0.03)), rz = o.pitch, y = o.h * S;
-    if (car.exploded) { if (o.h < 3) y -= 0.15; }
+    // kaza: sürücü taklalar atarak savrulur, kolu bacağı sallanır; toparlanırken dik duruşa döner
+    const dp = car.dpiv;
+    if (car.exploded && !o.settle) {
+      const gs = o.gs == null ? Math.abs(o.speed) : o.gs, rate = (0.3 + Math.min(1, gs / 380)) * (o.h > 3 ? 9.5 : 7);
+      car.tum += o.dt; car.limp = true;
+      dp.rotation.z -= rate * o.dt; dp.rotation.x += rate * 0.4 * car.tdir * o.dt;
+      const t = car.tum * 16;
+      car.limbs.forEach((L, i) => {
+        const arm = i < 2, ph = i * 1.9;
+        L.m.rotation.set(L.r0.x + Math.sin(t * 0.8 + ph) * (arm ? 0.35 : 0.25), L.r0.y + Math.cos(t * 0.7 + ph) * (arm ? 0.4 : 0.3), L.r0.z + Math.sin(t + ph) * (arm ? 0.45 : 0.85));
+      });
+      car.helmetLean.rotation.z = Math.sin(t * 1.3) * 0.35;
+    } else if (car.limp) {
+      const k = Math.min(1, (o.dt || 0.016) * 14), TAU = Math.PI * 2;
+      const tz = Math.round(dp.rotation.z / TAU) * TAU, tx = Math.round(dp.rotation.x / TAU) * TAU;
+      dp.rotation.z += (tz - dp.rotation.z) * k; dp.rotation.x += (tx - dp.rotation.x) * k;
+      for (const L of car.limbs) L.m.rotation.set(L.m.rotation.x + (L.r0.x - L.m.rotation.x) * k, L.m.rotation.y + (L.r0.y - L.m.rotation.y) * k, L.m.rotation.z + (L.r0.z - L.m.rotation.z) * k);
+      car.helmetLean.rotation.z *= 1 - k;
+      if (Math.abs(dp.rotation.z - tz) + Math.abs(dp.rotation.x - tx) < 0.03) {
+        dp.rotation.set(0, 0, 0); car.helmetLean.rotation.z = 0; car.limp = false; car.tum = 0;
+        for (const L of car.limbs) L.m.rotation.copy(L.r0);
+      }
+    }
+    if (car.exploded) { if (o.h < 3) y -= 0.08; }
     else {
       if (car.detached.wFL) { rx -= 0.08; rz -= 0.06; }
       y += Math.sin(now / 23) * 0.004 * (0.4 + sp01);                       // motor titreşimi
@@ -309,7 +466,7 @@ const Cars = (() => {
     for (let i = debris.length - 1; i >= 0; i--) if (debris[i].car === car) { scene.remove(debris[i].m); debris.splice(i, 1); }
   }
 
-  return { make, detach, explode, reassemble, stepDebris, pose, remove, MAXDMG };
+  return { make, detach, explode, reassemble, junk, kick, hit, pack, setState, lod, setLevel, stepDebris, pose, remove, MAXDMG };
 })();
 
 // ---------- Parçacıklar ----------
@@ -329,9 +486,11 @@ const Fx = (() => {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, transparent: true, depthWrite: false }));
     s.visible = false; scene.add(s); pool.push(s);
   }
+  let fxScale = 1;
   function emit(type, pos, n, o) {
     o = o || {};
     const T = TYPES[type];
+    if (fxScale < 1) { n *= fxScale; n = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); }
     for (let i = 0; i < n; i++) {
       const s = pool.pop() || (live.length ? live.shift().s : null);
       if (!s) return;
@@ -395,6 +554,7 @@ const Fx = (() => {
   function clear() { for (const p of live) { p.s.visible = false; pool.push(p.s); } live.length = 0; for (const o of onos) { scene.remove(o.s); o.s.material.dispose(); } onos.length = 0; }
   return {
     emit, ono, clear,
+    setScale(k) { fxScale = k; },
     step(dt) { step(dt); stepOno(dt); },
     sparks(pos, n) { emit('spark', pos, n, { speed: 6, up: 1.5, g: 20, size: 0.4, grow: -0.6, life: 0.5 }); },
     boom(pos) {

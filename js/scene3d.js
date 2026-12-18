@@ -80,8 +80,15 @@ function neonTex(text, color, w, h, vertical) {
 const City = (() => {
   const canvas = document.getElementById('game');
   const IS_TOUCH = matchMedia('(pointer: coarse)').matches;
-  let quality = 'high';
-  try { quality = localStorage.getItem('carst3d-gfx') || (IS_TOUCH ? 'low' : 'high'); } catch (e) {}
+  // Kalite: 'auto' kare süresini ölçer, oyun takılıyorsa kademeyi kendiliğinden düşürür.
+  // Kademe 0 en güzel (parlama, keskin), 4 en hızlı (parlama yok, düşük çözünürlük, az parça).
+  const LEVEL_OF = { high: 0, low: 2, min: 4 }, MODES = ['auto', 'high', 'low', 'min'];
+  let quality = 'auto', level = IS_TOUCH ? 2 : 0, levelDirty = true;
+  try {
+    const q = localStorage.getItem('carst3d-gfx2'); if (MODES.includes(q)) quality = q;
+    // otomatikte her açılışta bir kademe yukarıdan dene: geçici bir yavaşlık kalıcı olmasın
+    if (quality === 'auto') level = Math.max(level, Math.min(4, (+localStorage.getItem('carst3d-auto') || 0) - 1)); else level = LEVEL_OF[quality];
+  } catch (e) {}
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
@@ -102,22 +109,57 @@ const City = (() => {
   }
   function resize() {
     const w = innerWidth, h = innerHeight;
-    const pr = quality === 'high' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
+    const dpr = window.devicePixelRatio || 1, pr = [Math.min(dpr, 1.5), Math.min(dpr, 1), Math.min(dpr, 1), 0.75, 0.6][level];
     renderer.setPixelRatio(pr);
     renderer.setSize(w, h, false);
     camera.aspect = w / h; camera.updateProjectionMatrix();
-    if (quality === 'high') {
-      if (!composer) { try { buildComposer(); } catch (e) { composer = null; quality = 'low'; } }
+    if (level <= 1) {
+      if (!composer && !noBloom) { try { buildComposer(); } catch (e) { composer = null; noBloom = true; } }
       if (composer) { composer.setPixelRatio(pr); composer.setSize(w, h); }
     }
   }
-  function setQuality(q) {
-    quality = q === 'low' ? 'low' : 'high';
-    try { localStorage.setItem('carst3d-gfx', quality); } catch (e) {}
+  let noBloom = false, onLevel = null;
+  function setLevel(l) {
+    level = Math.max(0, Math.min(4, l)); levelDirty = true; skip = 40; fAcc = fN = fBad = 0;
     resize();
+    if (onLevel) onLevel();
+  }
+  function setQuality(q) {
+    quality = MODES.includes(q) ? q : 'auto';
+    base = null; locked = false;
+    try { localStorage.setItem('carst3d-gfx2', quality); } catch (e) {}
+    setLevel(quality === 'auto' ? Math.min(level, IS_TOUCH ? 2 : 0) : LEVEL_OF[quality]);
+  }
+  // Kare süresi ölçümü: ~3 saniyelik iki ölçüm üst üste kötüyse kademe kademe düş, işe yarayan kademede kal.
+  // Hiçbir kademe kare hızını düzeltmediyse (tarayıcı kareyi sabitlemiş ya da sorun görüntüde değil) baştaki kademeye dön ve bırak.
+  let fT = performance.now(), fAcc = 0, fN = 0, fBad = 0, skip = 120, base = null, locked = false;
+  const saveAuto = () => { try { localStorage.setItem('carst3d-auto', level); } catch (e) {} };
+  const nextDown = () => level === 0 && (window.devicePixelRatio || 1) <= 1 ? 2 : level + 1;    // 1. kademe yalnızca keskin ekranlarda fark eder
+  function measure() {
+    const now = performance.now(), d = now - fT; fT = now;
+    if (quality !== 'auto' || locked || d > 400 || document.hidden) return;           // arka plandaki sekme ölçülmez
+    if (skip > 0) { skip--; return; }
+    fAcc += d; fN++;
+    if (fN < 90) return;
+    const avg = fAcc / fN; fAcc = fN = 0;
+    if (base) {
+      if (avg <= base.avg * 0.88) { base = null; saveAuto(); }
+      else if (level >= 4) { locked = true; const l = base.level; base = null; setLevel(l); saveAuto(); return; }
+      else { setLevel(nextDown()); return; }
+    }
+    if (level >= 4) return;
+    if (avg <= 24) { fBad = 0; return; }
+    if (++fBad < 2 && avg < 45) return;
+    base = { level, avg }; setLevel(nextDown());
   }
   function render() {
-    if (quality === 'high' && composer) composer.render(); else renderer.render(scene, camera);
+    if (levelDirty && typeof Cars !== 'undefined' && typeof Fx !== 'undefined') {
+      levelDirty = false;
+      Cars.setLevel(level); Fx.setScale([1, 1, 0.8, 0.6, 0.45][level]);
+      if (typeof petals !== 'undefined') petals.visible = level < 4;
+    }
+    measure();
+    if (level <= 1 && composer) composer.render(); else renderer.render(scene, camera);
   }
 
   // ---------- Işık ----------
@@ -609,5 +651,5 @@ const City = (() => {
   }
   resize();
   addEventListener('resize', resize);
-  return { renderer, scene, camera, update, render, resize, setQuality, setStartLights, get quality() { return quality; } };
+  return { renderer, scene, camera, update, render, resize, setQuality, setLevel, setStartLights, MODES, get quality() { return quality; }, get level() { return level; }, set onLevel(f) { onLevel = f; } };
 })();
