@@ -4,10 +4,15 @@ const PREFIX = 'carst3d-oyun-v1-';
 const CODE_WORDS = ['NEON', 'TURBO', 'DRIFT', 'HURDA', 'KAZA', 'MOTOR', 'ASFALT', 'GECE', 'BALCIK', 'KAMYON', 'RAMPA', 'SIREN', 'PISTON', 'EGZOZ', 'LASTIK', 'JANT', 'VITES', 'NITRO', 'KORNA', 'BARIYER'];
 const makeCode = () => CODE_WORDS[(Math.random() * CODE_WORDS.length) | 0] + (10 + ((Math.random() * 90) | 0));
 const MAX_PLAYERS = 8;
+// Oyuncular birbirine doğrudan bağlanır; bu sunucular yalnızca herkesin dış adresini bulmasına yarar.
+// PeerJS'in hazır aktarma (TURN) sunucuları artık çalışmadığı için kullanılmıyor: aktarma sunucusu
+// eklenecekse { urls: 'turn:...', username, credential } olarak bu listeye yazılır.
+const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] };
+const NAT_MSG = 'Oda bulundu ama aranızda doğrudan bağlantı kurulamadı. Birinizin interneti (mobil hat, iş ya da okul ağı, bazı modemler) buna izin vermiyor. Odayı diğeriniz kurmayı ya da başka bir internetten bağlanmayı deneyin.';
 
 function errText(e) {
   const t = e && e.type;
-  if (t === 'peer-unavailable') return 'Bu kodla bir oda bulunamadı. Kodu kontrol et.';
+  if (t === 'peer-unavailable') return 'Bu kodla açık bir oda yok. Oda sahibi bekleme odasında mı? Sayfayı yenilediyse ya da odadan çıktıysa kod değişmiştir.';
   if (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed') return 'İnternet bağlantısında sorun var. Biraz sonra tekrar dene.';
   if (t === 'browser-incompatible') return 'Bu tarayıcı çevrimiçi oyunu desteklemiyor. Chrome, Edge veya Safari dene.';
   return 'Bağlantı kurulamadı (' + (t || 'bilinmeyen hata') + ').';
@@ -35,7 +40,7 @@ const Room = {
     let tries = 0;
     const attempt = () => {
       const code = makeCode();
-      const peer = new Peer(PREFIX + code.toLowerCase(), { debug: 0 });
+      const peer = new Peer(PREFIX + code.toLowerCase(), { debug: 0, config: ICE });
       let opened = false;
       peer.on('open', () => {
         if (!this.isHost) { peer.destroy(); return; }
@@ -63,13 +68,17 @@ const Room = {
   join(code, profile, cb) {
     this.reset();
     if (typeof Peer === 'undefined') { cb('Çevrimiçi bağlantı kütüphanesi yüklenemedi. İnterneti kontrol et.'); return; }
-    const peer = new Peer({ debug: 0 });
+    const peer = new Peer({ debug: 0, config: ICE });
     this.peer = peer;
-    let done = false;
+    let done = false, reached = false;
     const fail = msg => { if (done) return; done = true; clearTimeout(timer); cb(msg); if (this.peer === peer) this.reset(); };
-    const timer = setTimeout(() => fail('Oda bulunamadı ya da cevap vermedi. Kodu kontrol et.'), 15000);
+    // sinyal sunucusu odayı bulduysa ama veri bağlantısı açılmıyorsa sorun kod değil, ağdır
+    const timer = setTimeout(() => fail(reached ? NAT_MSG : 'Bağlantı sunucusuna ulaşılamadı. İnternetini kontrol edip tekrar dene.'), 15000);
     peer.on('open', () => {
+      reached = true;
       const conn = peer.connect(PREFIX + code.toLowerCase(), { serialization: 'json', reliable: true });
+      const pc = conn.peerConnection;
+      if (pc) pc.addEventListener('iceconnectionstatechange', () => { if (pc.iceConnectionState === 'failed') fail(NAT_MSG); });
       conn.on('open', () => conn.send({ t: 'hello', profile }));
       conn.on('data', d => {
         if (!d || typeof d !== 'object') return;
