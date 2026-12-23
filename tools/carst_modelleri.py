@@ -126,7 +126,7 @@ def kart():
         o.add(tube([(.70, .30 * s, .13), (.70, .50 * s, .19)], .03, smooth=0), ME)
         o.add(tube([(.34, .34 * s, .12), (.34, .58 * s, .14), (-.26, .58 * s, .14), (-.26, .36 * s, .12)], .018, smooth=2), ME)
         o.add(cyl(.05, .05, .05, 14), 't_c9a227', T(-.62, .40 * s, .205) @ R(90, 'X'))
-    for x in (.94, .42, -.2, -.82): o.add(tube([(x, -.33 if x < .9 else -.18, .13), (x, .33 if x < .9 else .18, .13)], .022, smooth=0), ME)
+    for x in (.94, .42, -.40, -.82): o.add(tube([(x, -.33 if x < .9 else -.18, .13), (x, .33 if x < .9 else .18, .13)], .022, smooth=0), ME)
     o.add(box(1.0, .60, .018, .006, 1, 2), 't_2a2e3a', T(.45, 0, .105))
     o.add(cyl(.026, .026, 1.22, 12), CR, T(RX, 0, .205) @ R(90, 'X'))
     o.add(cyl(.10, .10, .014, 20), CR, T(RX, .22, .205) @ R(90, 'X'))
@@ -174,15 +174,14 @@ def kart():
     o.add(cyl(.05, .05, .24, 16), 't_c4cad6', T(-.85, .16, .40) @ R(90, 'X')); o.add(cyl(.022, .026, .10, 12), 't_3a3f4c', T(-.90, .28, .40) @ R(70, 'Y'))
     o.done((-.78, 0, .4))
     # 9 koltuk
+    # Oturan sürücünün çevresinden geçen kabuk: her satır (x, z, yarı genişlik, yan duvar yüksekliği). Gövde ve bacaklara değmez.
     o = Obj('p09_koltuk', 60); bm = bmesh.new(); rows = []
-    for i in range(9):
-        t = i / 8; cx = .04 - .42 * t ** 1.5; cz = .15 + .50 * t ** 2; row = []
-        for j in range(9):
-            u = j / 4 - 1; side = abs(u) ** 2.4
-            row.append(bm.verts.new((cx + side * .13 * (1 - t * .4), u * (.20 + .03 * math.sin(pi * t)), cz + side * .13 * (1 - t))))
-        rows.append(row)
+    P = [(.10, .134, .228, .03), (.01, .126, .236, .055), (-.09, .124, .240, .085), (-.19, .134, .240, .11), (-.265, .175, .238, .13), (-.312, .25, .236, .14), (-.338, .33, .236, .14), (-.356, .41, .238, .13), (-.370, .49, .238, .10), (-.380, .56, .220, .05)]
+    for i, (px, pz, w, h) in enumerate(P):
+        q, r = P[max(0, i - 1)], P[min(len(P) - 1, i + 1)]; tx, tz = r[0] - q[0], r[1] - q[1]; L = math.hypot(tx, tz); nx, nz = tz / L, -tx / L
+        rows.append([bm.verts.new((px + nx * h * abs(u) ** 3.2, u * w, pz + nz * h * abs(u) ** 3.2)) for u in [k / 6 - 1 for k in range(13)]])
     for a, b in zip(rows, rows[1:]):
-        for j in range(8): bm.faces.new((a[j], a[j + 1], b[j + 1], b[j]))
+        for j in range(12): bm.faces.new((a[j], a[j + 1], b[j + 1], b[j]))
     rn(bm); bmesh.ops.solidify(bm, geom=bm.faces[:], thickness=.022); o.add(bm, 't_23262f'); o.done((-.15, 0, .3))
     # 10 direksiyon
     o = Obj('p10_direksiyon'); M = T(.27, 0, .47) @ R(-52, 'Y')
@@ -201,7 +200,7 @@ def kart():
         o.done((x, y, r))
     # 15 gövde ve bacaklar
     o = Obj('p15_govde', 60)
-    o.add(loft([(.20, -.10, 0, .13, .15, 2.6), (.34, -.14, 0, .125, .155, 2.6), (.50, -.17, 0, .13, .185, 2.6), (.62, -.17, 0, .12, .20, 2.6), (.69, -.17, 0, .09, .15, 2.4), (.74, -.16, 0, .06, .07, 2)], axis='Z', n=20, cuts=2), 'suit')
+    o.add(loft([(.205, -.10, 0, .105, .125, 2.2), (.34, -.14, 0, .125, .155, 2.6), (.50, -.17, 0, .13, .185, 2.6), (.62, -.17, 0, .12, .20, 2.6), (.69, -.17, 0, .09, .15, 2.4), (.74, -.16, 0, .06, .07, 2)], axis='Z', n=20, cuts=2), 'suit')
     o.add(loft([(.44, -.16, 0, .137, .180, 2.6), (.49, -.17, 0, .138, .192, 2.6)], axis='Z', n=20), 'acc')
     for s in (1, -1):
         o.add(tube([(-.06, .09 * s, .24), (.26, .17 * s, .40), (.60, .14 * s, .24), (.78, .14 * s, .20)], lambda t: .082 - .028 * t, 12, 2), 'suit')

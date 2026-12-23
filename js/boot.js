@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-const VERSION = '110';                 // oyun dosyaları değişince artır (index.html'deki ?v= ile birlikte)
+const VERSION = '111';                 // oyun dosyaları değişince artır (index.html'deki ?v= ile birlikte)
 const FILES = ['pist', 'fizik', 'audio', 'cizim', 'sehir', 'istanbul', 'kart', 'efekt', 'room', 'oyun', 'main'];
 const bar = document.getElementById('loadbar'), msg = document.getElementById('loadmsg');
 window.THREE = THREE;
