@@ -1,0 +1,379 @@
+/* ============================================================================
+   Carst — El Çizimi Krem Kâğıt Şerit UI (Güneşli Alp Köyü & Şelale Vadisi)
+   Futbol oyunu referansındaki sıcak parşömen/defter yaprağı şeritler,
+   koyu mürekkep çizgileri ve terrakotta/turkuaz/altın vurgular.
+   ============================================================================ */
+:root {
+  --paper: #fbf4e2;
+  --paper-2: #f2e6c8;
+  --ink: #241e1a;
+  --ink-soft: #594b3e;
+  --terra: #c94330;
+  --gold: #f0bc42;
+  --teal: #2b94a3;
+  --moss: #4d8a3f;
+  --shadow: 3px 3px 0 rgba(36, 30, 26, 0.85);
+  --shadow-lg: 5px 5px 0 rgba(36, 30, 26, 0.82);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: #c5def0;
+  color: var(--ink);
+  font-family: "Patrick Hand", "Rubik", system-ui, sans-serif;
+  user-select: none; -webkit-user-select: none;
+}
+
+#game {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
+}
+
+#lines, #slime, #impact, #ono { position: fixed; inset: 0; pointer-events: none; }
+#lines {
+  background: radial-gradient(ellipse at center, transparent 58%, rgba(255, 248, 224, 0.25) 100%);
+  opacity: 0; transition: opacity 0.12s;
+}
+#slime {
+  background: radial-gradient(circle at 20% 25%, rgba(76, 186, 68, 0.65), transparent 24%),
+              radial-gradient(circle at 82% 68%, rgba(76, 186, 68, 0.58), transparent 28%),
+              radial-gradient(circle at 52% 85%, rgba(76, 186, 68, 0.45), transparent 26%);
+  opacity: 0; transition: opacity 0.2s;
+}
+#impact {
+  background: radial-gradient(circle, rgba(255, 246, 200, 0.65) 0%, rgba(201, 67, 48, 0.25) 55%, transparent 78%);
+  opacity: 0; transition: opacity 0.12s;
+}
+#ono {
+  display: grid; place-items: center;
+  font-family: "Russo One", sans-serif; font-size: clamp(54px, 11vw, 120px);
+  color: var(--gold);
+  -webkit-text-stroke: 5px var(--ink);
+  text-shadow: 7px 7px 0 var(--terra);
+  transform: rotate(-6deg) scale(0.7);
+  opacity: 0; transition: transform 0.14s, opacity 0.18s;
+}
+#ono.on { opacity: 1; transform: rotate(-6deg) scale(1); }
+
+#loading {
+  position: fixed; inset: 0; z-index: 60;
+  display: grid; place-items: center;
+  background: linear-gradient(180deg, #91c2e6 0%, #dceaf2 60%, #e9dec1 100%);
+  color: var(--ink);
+  font-family: "Russo One", sans-serif; font-size: 24px; letter-spacing: 0.5px;
+}
+.hidden { display: none !important; }
+
+/* ---------- Ekran Kartları (Menü / Lobi / Sonuçlar) ---------- */
+.screen {
+  position: fixed; inset: 0; z-index: 30;
+  display: grid; place-items: center; padding: 18px;
+  background: rgba(186, 214, 232, 0.28);
+  backdrop-filter: blur(4px);
+  overflow-y: auto;
+}
+.card {
+  width: min(920px, 96vw);
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  border-radius: 18px 22px 19px 24px / 22px 18px 24px 19px;
+  box-shadow: var(--shadow-lg);
+  padding: 22px 26px 20px;
+}
+.brand {
+  text-align: center; margin-bottom: 14px;
+  border-bottom: 2px dashed rgba(36, 30, 26, 0.22); padding-bottom: 10px;
+}
+.brand h1 {
+  font-family: "Russo One", sans-serif;
+  font-size: clamp(38px, 6vw, 56px);
+  color: var(--terra);
+  -webkit-text-stroke: 2px var(--ink);
+  text-shadow: 3px 3px 0 var(--gold);
+  letter-spacing: 2px; line-height: 1.02;
+}
+.brand p {
+  font-size: 18px; color: var(--ink-soft); margin-top: 4px;
+}
+
+.maker {
+  display: grid; grid-template-columns: 1.05fr 1fr; gap: 18px; align-items: start;
+}
+@media (max-width: 780px) { .maker { grid-template-columns: 1fr; } }
+
+#preview {
+  width: 100%; height: auto; display: block;
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  background: #b9dcf2;
+}
+
+.opts { display: flex; flex-direction: column; gap: 6px; }
+.opts label, .lbl {
+  font-family: "Rubik", sans-serif; font-weight: 800; font-size: 12px;
+  text-transform: uppercase; letter-spacing: 0.7px; color: var(--ink-soft);
+  margin-top: 4px;
+}
+.opts label small, .lbl small { text-transform: none; font-weight: 600; opacity: 0.8; }
+
+input[type="text"], input:not([type]), input[inputmode] {
+  width: 100%; padding: 8px 12px;
+  background: #fffdf6; color: var(--ink);
+  border: 2.5px solid var(--ink); border-radius: 10px;
+  font-family: "Rubik", sans-serif; font-weight: 700; font-size: 15px;
+  box-shadow: 2px 2px 0 rgba(36, 30, 26, 0.25);
+  outline: none;
+}
+input:focus { border-color: var(--teal); }
+
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.numrow { gap: 10px; flex-wrap: nowrap; }
+#num { width: 64px; text-align: center; }
+
+.sw {
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 2.5px solid var(--ink); cursor: pointer;
+  box-shadow: 1.5px 1.5px 0 rgba(36, 30, 26, 0.45);
+  transition: transform 0.1s;
+}
+.sw:hover { transform: scale(1.1); }
+.sw.on { transform: scale(1.16); outline: 3px solid var(--gold); outline-offset: 2px; }
+
+.chip {
+  padding: 5px 11px;
+  background: var(--paper-2); color: var(--ink);
+  border: 2px solid var(--ink); border-radius: 999px;
+  font-family: "Rubik", sans-serif; font-weight: 700; font-size: 13px;
+  cursor: pointer; box-shadow: 2px 2px 0 rgba(36, 30, 26, 0.28);
+  transition: transform 0.08s, background 0.12s;
+}
+.chip:hover { transform: translateY(-1px); background: #fff9e8; }
+.chip.on { background: var(--gold); color: var(--ink); }
+.chip small { opacity: 0.72; font-weight: 600; }
+
+.actions {
+  display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-items: center;
+  margin-top: 16px;
+}
+.join { display: flex; gap: 8px; align-items: center; }
+.join input { width: 150px; }
+
+button.big {
+  padding: 10px 26px;
+  border: 3px solid var(--ink); border-radius: 12px;
+  font-family: "Russo One", sans-serif; font-size: 18px; letter-spacing: 0.6px;
+  cursor: pointer; box-shadow: var(--shadow);
+  transition: transform 0.08s, box-shadow 0.08s;
+}
+button.big:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 rgba(36, 30, 26, 0.85); }
+button.big:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 rgba(36, 30, 26, 0.85); }
+button.primary { background: var(--terra); color: #fffaf0; }
+button.blue { background: var(--teal); color: #fffaf0; }
+button.link {
+  background: none; border: none; color: var(--terra);
+  font-family: "Rubik", sans-serif; font-weight: 800; font-size: 14px;
+  text-decoration: underline; cursor: pointer;
+}
+.msg, .note, .hint {
+  text-align: center; margin-top: 8px; font-size: 15px; color: var(--terra); font-weight: 700;
+}
+.hint, .note { color: var(--ink-soft); }
+.keys {
+  text-align: center; font-size: 15px; color: var(--ink-soft); margin-top: 10px; line-height: 1.45;
+}
+
+/* ---------- Lobi & Sonuçlar ---------- */
+.codebox {
+  display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap;
+  background: var(--paper-2); border: 2.5px dashed var(--ink); border-radius: 14px;
+  padding: 12px 16px; margin-bottom: 12px;
+}
+.codebox strong { font-family: "Russo One", sans-serif; font-size: 30px; letter-spacing: 3px; color: var(--terra); }
+.codebox button {
+  padding: 6px 14px; border: 2px solid var(--ink); border-radius: 10px;
+  background: var(--gold); color: var(--ink); font-family: "Rubik", sans-serif; font-weight: 800;
+  cursor: pointer; box-shadow: 2px 2px 0 rgba(36, 30, 26, 0.5);
+}
+#players { list-style: none; display: grid; gap: 8px; margin: 12px 0; }
+#players li {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  background: #fffdf5; border: 2px solid var(--ink); border-radius: 12px;
+  font-family: "Rubik", sans-serif; font-weight: 700;
+}
+#players li img { width: 58px; height: 40px; object-fit: cover; border-radius: 6px; border: 2px solid var(--ink); }
+.laps { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; }
+
+#results h2 {
+  text-align: center; font-family: "Russo One", sans-serif; font-size: 36px;
+  color: var(--terra); -webkit-text-stroke: 1.5px var(--ink); margin-bottom: 12px;
+}
+#results h3 {
+  text-align: center; font-family: "Rubik", sans-serif; font-weight: 800; font-size: 16px;
+  margin: 14px 0 8px; color: var(--ink-soft); text-transform: uppercase;
+}
+#podium { display: flex; justify-content: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+#podium .pod {
+  background: var(--paper-2); border: 2.5px solid var(--ink); border-radius: 14px;
+  padding: 10px 14px; text-align: center; box-shadow: var(--shadow); min-width: 140px;
+}
+#podium .pod img { width: 92px; height: 64px; object-fit: cover; border-radius: 8px; border: 2px solid var(--ink); }
+#table { list-style: decimal inside; display: grid; gap: 5px; font-family: "Rubik", sans-serif; font-weight: 700; }
+#table li { background: #fffdf5; border: 2px solid var(--ink); border-radius: 8px; padding: 6px 12px; }
+#awards { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+#awards .aw {
+  background: var(--gold); border: 2px solid var(--ink); border-radius: 10px;
+  padding: 5px 10px; font-family: "Rubik", sans-serif; font-weight: 800; font-size: 13px;
+}
+
+/* ---------- Oyun İçi HUD (Krem Kâğıt Şeritler — Futbol Oyunu Stili!) ---------- */
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
+
+/* Sol üst: defter yaprağı / takvim kartı gibi tur & süre */
+.hud-l {
+  position: absolute; top: 16px; left: 18px;
+  background: var(--paper);
+  border: 2.8px solid var(--ink);
+  border-radius: 10px 14px 12px 11px;
+  box-shadow: var(--shadow);
+  padding: 8px 16px 7px;
+  transform: rotate(-1.5deg);
+}
+#hLap {
+  font-family: "Russo One", sans-serif; font-size: 20px; color: var(--terra); line-height: 1.05;
+}
+#hTime {
+  font-family: "Rubik", sans-serif; font-weight: 800; font-size: 18px; color: var(--ink);
+}
+#hBest {
+  font-family: "Rubik", sans-serif; font-weight: 700; font-size: 12px; color: var(--teal);
+}
+
+/* Üst orta: büyük krem-altın kâğıt rozet sıra */
+#hRank {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%) rotate(1deg);
+  background: var(--paper);
+  border: 2.8px solid var(--ink); border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: 2px 16px;
+  font-family: "Russo One", sans-serif;
+}
+#hPos { font-size: 32px; color: var(--terra); }
+#hOf { font-size: 18px; color: var(--ink-soft); }
+
+/* Sağ üst: parşömen mini harita */
+#mini {
+  position: absolute; top: 14px; right: 16px;
+  width: 190px; height: 132px;
+  background: rgba(251, 244, 226, 0.9);
+  border: 2.8px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  transform: rotate(0.8deg);
+}
+
+/* Alt orta: hız, balçık, hasar — hafif eğimli kâğıt şeritler */
+.hud-b {
+  position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px;
+}
+#hSpd {
+  background: var(--paper); border: 2.6px solid var(--ink); border-radius: 11px;
+  box-shadow: var(--shadow); padding: 4px 14px;
+  display: flex; align-items: baseline; gap: 5px;
+  transform: rotate(-1.2deg);
+}
+#hSpeed { font-family: "Russo One", sans-serif; font-size: 28px; color: var(--ink); min-width: 52px; text-align: right; }
+#hSpd span { font-family: "Rubik", sans-serif; font-weight: 800; font-size: 12px; color: var(--ink-soft); text-transform: uppercase; }
+
+#hCool {
+  position: relative; width: 132px; height: 32px;
+  background: var(--paper-2); border: 2.6px solid var(--ink); border-radius: 10px;
+  box-shadow: var(--shadow); overflow: hidden;
+  display: grid; place-items: center;
+}
+#hCoolFill {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 100%;
+  background: linear-gradient(90deg, #5cc252, #87db63);
+  transition: width 0.06s;
+}
+#hCool span {
+  position: relative; z-index: 1;
+  font-family: "Rubik", sans-serif; font-weight: 800; font-size: 14px; color: var(--ink);
+}
+
+#hDmg {
+  background: var(--paper); border: 2.6px solid var(--ink); border-radius: 10px;
+  box-shadow: var(--shadow); padding: 6px 12px;
+  font-family: "Rubik", sans-serif; font-weight: 800; font-size: 14px; color: var(--moss);
+  transform: rotate(1deg);
+}
+
+/* Orta üst banner & bildirim etiketleri (el çizimi bant!) */
+#banner {
+  position: absolute; top: 18%; left: 50%; transform: translateX(-50%) rotate(-1.8deg);
+  font-family: "Russo One", sans-serif; font-size: clamp(46px, 8vw, 88px);
+  color: var(--gold); -webkit-text-stroke: 4px var(--ink);
+  text-shadow: 5px 5px 0 var(--terra);
+  opacity: 0; transition: opacity 0.16s, transform 0.16s;
+}
+#banner.on { opacity: 1; }
+
+#tag {
+  position: absolute; top: 12%; left: 50%; transform: translateX(-50%);
+  background: var(--paper); border: 2.5px solid var(--ink); border-radius: 10px;
+  box-shadow: var(--shadow); padding: 4px 14px;
+  font-family: "Rubik", sans-serif; font-weight: 800; font-size: 18px; color: var(--terra);
+  opacity: 0; transition: opacity 0.18s;
+}
+#tag.on { opacity: 1; }
+
+/* Alt kontrol şeridi — okunaklı krem kâğıt! */
+#help {
+  position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%);
+  background: rgba(251, 244, 226, 0.92);
+  border: 2px solid var(--ink); border-radius: 8px;
+  padding: 2px 12px;
+  font-family: "Rubik", sans-serif; font-weight: 700; font-size: 12px; color: var(--ink);
+  white-space: nowrap;
+}
+
+/* Sağ alt ses/grafik şeridi — menü ve mini haritayla asla çakışmaz! */
+#sound {
+  position: fixed; bottom: 14px; right: 16px; z-index: 40;
+  display: flex; gap: 6px;
+}
+#sound button {
+  padding: 5px 11px;
+  background: var(--paper); color: var(--ink);
+  border: 2.2px solid var(--ink); border-radius: 9px;
+  font-family: "Rubik", sans-serif; font-weight: 800; font-size: 12px;
+  cursor: pointer; box-shadow: 2px 2px 0 rgba(36, 30, 26, 0.72);
+}
+#sound button:hover { background: var(--gold); }
+#sound button.off { background: var(--paper-2); opacity: 0.72; text-decoration: line-through; }
+
+#toast {
+  position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
+  z-index: 50; padding: 7px 16px;
+  background: var(--paper); color: var(--ink);
+  border: 2.5px solid var(--ink); border-radius: 10px;
+  box-shadow: var(--shadow); font-family: "Rubik", sans-serif; font-weight: 800;
+  opacity: 0; pointer-events: none; transition: opacity 0.2s;
+}
+#toast.on { opacity: 1; }
+
+/* Dokunmatik tuşlar */
+#touch {
+  position: fixed; inset: auto 12px 16px; z-index: 25;
+  display: flex; justify-content: space-between; pointer-events: none;
+}
+#touch .tl, #touch .tr { display: flex; gap: 10px; pointer-events: auto; }
+#touch button {
+  width: 64px; height: 64px; border-radius: 16px;
+  background: rgba(251, 244, 226, 0.9); color: var(--ink);
+  border: 3px solid var(--ink); box-shadow: var(--shadow);
+  font-family: "Rubik", sans-serif; font-weight: 800; font-size: 20px;
+}
+#touch button.fire { background: #7dd15a; width: 76px; }
+#touch button.sm { width: 58px; font-size: 13px; }

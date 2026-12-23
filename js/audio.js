@@ -1,8 +1,9 @@
 'use strict';
 // Tüm sesler WebAudio ile üretilir. Efektler alçak geçiren filtre ve sıkıştırıcıdan geçer ki kulak tırmalamasın.
 const Snd = (() => {
-  let ac = null, master, sfxG, musG, noiseBuf = null, timer = null;
+  let ac = null, master, sfxG, musG, musLp, noiseBuf = null, timer = null;
   let eng = null, sq = null;
+  const musState = { speed: 0, boost: 0, drift: 0, duck: 0, duckT: 0 };
   const st = { sfx: true, music: true };
   try { Object.assign(st, JSON.parse(localStorage.getItem('carst3d-sound') || '{}')); } catch (e) {}
 
@@ -17,8 +18,8 @@ const Snd = (() => {
       master.connect(comp); comp.connect(ac.destination);
       const soft = ac.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 5200; soft.Q.value = 0.3;
       sfxG = ac.createGain(); sfxG.connect(soft); soft.connect(master);
-      const mlp = ac.createBiquadFilter(); mlp.type = 'lowpass'; mlp.frequency.value = 1900; mlp.Q.value = 0.4;
-      musG = ac.createGain(); musG.connect(mlp); mlp.connect(master);
+      musLp = ac.createBiquadFilter(); musLp.type = 'lowpass'; musLp.frequency.value = 1800; musLp.Q.value = 0.7;
+      musG = ac.createGain(); musG.connect(musLp); musLp.connect(master);
       apply();
       startMusic();
     }
@@ -103,6 +104,15 @@ const Snd = (() => {
     // yanlama doldu
     charge(k) { tone({ f: k > 1 ? 1175 : 880, d: 0.12, v: 0.07, type: 'triangle' }); tone({ f: k > 1 ? 1568 : 1175, d: 0.16, v: 0.05, type: 'triangle', at: 0.06 }); },
     ding(k) { tone({ f: 988, d: 0.22, v: 0.09 * k, type: 'triangle' }); tone({ f: 1319, d: 0.28, v: 0.07 * k, type: 'triangle', at: 0.08 }); },
+    // jöle gibi sallanan gövde
+    boing(k) { if (!ac) return; const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(), l = ac.createOscillator(), lg = ac.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(310, t + .5); l.frequency.setValueAtTime(17, t); l.frequency.linearRampToValueAtTime(9, t + .5); lg.gain.setValueAtTime(90, t); lg.gain.linearRampToValueAtTime(8, t + .55); l.connect(lg); lg.connect(o.frequency); g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.2 * k, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .6); o.connect(g); g.connect(sfxG); o.start(t); l.start(t); o.stop(t + .65); l.stop(t + .65); },
+    clank(k) { const f = 500 + Math.random() * 500; tone({ f, f2: f * .8, d: .09, v: .07 * k, type: 'triangle' }); noise({ d: .04, v: .07 * k, f: 2600, type: 'bandpass', q: 3 }); },
+    bonk(k) { tone({ f: 340, f2: 150, d: .14, v: .24 * k, type: 'triangle' }); tone({ f: 690, f2: 420, d: .07, v: .08 * k }); },
+    box(k) { noise({ d: .12, v: .26 * k, f: 700, f2: 250 }); tone({ f: 140, f2: 80, d: .1, v: .2 * k }); },
+    fall(k) { tone({ f: 980, f2: 240, d: .75, v: .07 * k, type: 'triangle' }); },
+    bell(k) { tone({ f: 740, d: .22, v: .08 * k, type: 'triangle' }); tone({ f: 1110, d: .16, v: .03 * k }); },
+    trainHorn(k) { [277, 349, 415].forEach(f => tone({ f, d: .9, v: .07 * k, type: 'sawtooth', attack: .06 })); },
+    trainPass(k) { noise({ d: 1.6, v: .32 * k, f: 320, f2: 160, attack: .3 }); },
     click() { tone({ f: 600, d: 0.05, v: 0.07, type: 'triangle' }); },
   };
 
@@ -260,7 +270,7 @@ const Snd = (() => {
     sq.b2.frequency.setTargetAtTime(1500 + l * 300, t, 0.1);
   }
 
-  // ---------- Sakin gece müziği (la minör, 88 bpm) ----------
+  // ---------- Dinamik gece müziği: hıza, drifte, turboya ve çarpmalara tepki verir ----------
   const NOTE = n => {
     const m = /^([A-G])(#?)(\d)$/.exec(n || '');
     if (!m) return 0;
@@ -271,29 +281,66 @@ const Snd = (() => {
   const LEAD = ('E5 . . G5 . . A5 . . . . . G5 . E5 . ' + 'C5 . . . . . . . A4 . C5 . . . . . ' +
     'G5 . . E5 . . D5 . . . . . E5 . . . ' + 'D5 . . . B4 . . . . . . . . . . .').trim().split(/\s+/);
   let step = 0, nextT = 0;
-  function startMusic() { if (timer) return; nextT = ac.currentTime + 0.15; timer = setInterval(sched, 80); }
+  function musicDyn(speed01, boost, drift) {
+    musState.speed += (Math.max(0, Math.min(1.2, speed01 || 0)) - musState.speed) * 0.14;
+    musState.boost = boost ? 1 : Math.max(0, musState.boost - 0.12);
+    musState.drift = drift ? 1 : Math.max(0, musState.drift - 0.12);
+    if (!ac || !musLp || !musG) return;
+    const t = ac.currentTime;
+    const hit = musState.duck;
+    musState.duck = Math.max(0, musState.duck - 0.038);
+    // Hız ve aksiyon arttıkça filtre parlaklaşır; çarpmada boğuk su-altı etkisi!
+    const energy = Math.min(1, musState.speed * 0.8 + musState.boost * 0.4 + musState.drift * 0.25);
+    const freq = hit > 0.05 ? Math.max(260, 2200 * (1 - hit * 0.86)) : 1400 + energy * 3200;
+    musLp.frequency.setTargetAtTime(freq, t, 0.045);
+    musLp.Q.setTargetAtTime(hit > 0.1 ? 1.8 : 0.65 + musState.drift * 0.6, t, 0.06);
+    const gain = st.music ? (0.14 + energy * 0.07) * (1 - hit * 0.58) : 0;
+    musG.gain.setTargetAtTime(gain, t, 0.04);
+  }
+  function musicHit(strength) {
+    const s = Math.max(0.15, Math.min(1, strength || 0.7));
+    musState.duck = Math.max(musState.duck, s);
+  }
+  function startMusic() { if (timer) return; nextT = ac.currentTime + 0.15; timer = setInterval(sched, 60); }
   function sched() {
     if (!ac) return;
-    const dur = 60 / 88 / 4;
+    const energy = Math.min(1, musState.speed * 0.85 + musState.boost * 0.35 + musState.drift * 0.2);
+    // Hızlandıkça tempo 88 -> 124 BPM'e çıkar, kazada anlık ağırlaşır
+    const bpm = Math.max(70, 88 + energy * 28 + musState.boost * 10 - musState.duck * 18);
+    const dur = 60 / bpm / 4;
     if (nextT < ac.currentTime - 0.1) nextT = ac.currentTime + 0.05;
-    while (nextT < ac.currentTime + 0.3) {
+    while (nextT < ac.currentTime + 0.24) {
       const s = step % 64, at = nextT - ac.currentTime, ch = CH[Math.floor(s / 16)];
+      // Temel pad ve akor
       if (s % 16 === 0) {
-        ch.slice(1).forEach(n => tone({ f: NOTE(n), d: dur * 15, v: 0.09, attack: 0.5, dest: musG }));
-        tone({ f: NOTE(ch[0]), d: dur * 14, v: 0.3, type: 'triangle', attack: 0.05, dest: musG });
+        ch.slice(1).forEach(n => tone({ f: NOTE(n), d: dur * 15, v: 0.08, attack: 0.35, at, dest: musG }));
+        tone({ f: NOTE(ch[0]), d: dur * 14, v: 0.28, type: 'triangle', attack: 0.04, at, dest: musG });
       }
-      if (s % 4 === 2) tone({ f: NOTE(ch[1 + (s >> 2) % 3]) * 2, d: dur * 2.5, v: 0.05, type: 'triangle', dest: musG });
-      if (s % 8 === 0) tone({ f: 110, f2: 46, d: 0.22, v: 0.32, dest: musG });
-      if (s % 8 === 4) noise({ d: 0.1, v: 0.07, f: 1500, type: 'bandpass', dest: musG });
-      if (s % 2 === 0) noise({ d: 0.03, v: 0.025, f: 5000, type: 'highpass', dest: musG });
+      // Hız > 0.35: sürücü bas darbesi eklenir
+      if (energy > 0.35 && s % 2 === 0) {
+        tone({ f: NOTE(ch[0]) * (s % 4 === 2 ? 2 : 1), d: dur * 1.4, v: 0.14 * Math.min(1, (energy - 0.25) * 1.5), type: 'sawtooth', attack: 0.01, at, dest: musG });
+      }
+      // Hız / drift / turbo: hareketli arpej katmanı
+      if (s % 4 === 2 || (energy > 0.6 && s % 2 === 1)) {
+        const arpNote = NOTE(ch[1 + ((s >> 1) + s) % 3]) * (musState.boost > 0.2 ? 4 : 2);
+        tone({ f: arpNote, d: dur * 1.8, v: 0.042 + energy * 0.032, type: 'triangle', at, dest: musG });
+      }
+      // Davul: hızla kick daha sık ve güçlü
+      if (s % 8 === 0 || (energy > 0.65 && s % 8 === 4)) {
+        tone({ f: 118, f2: 44, d: 0.2, v: 0.28 + energy * 0.16, at, dest: musG });
+      }
+      if (s % 8 === 4) noise({ d: 0.09, v: 0.06 + energy * 0.05, f: 1600, type: 'bandpass', at, dest: musG });
+      if (s % 2 === 0 || (musState.drift > 0.2 && s % 2 === 1)) {
+        noise({ d: 0.028, v: 0.02 + energy * 0.025, f: 5200, type: 'highpass', at, dest: musG });
+      }
       const lf = NOTE(LEAD[s]);
-      if (lf) tone({ f: lf, d: dur * 3.5, v: 0.07, attack: 0.03, dest: musG });
+      if (lf) tone({ f: lf, d: dur * 3.2, v: 0.065 + energy * 0.025, attack: 0.025, at, dest: musG });
       nextT += dur; step++;
     }
   }
 
   return {
-    ensure, HORNS, engine, squeal, fan,
+    ensure, HORNS, engine, squeal, fan, musicDyn, musicHit,
     get state() { return st; },
     play(name, k = 1, at = 0) { if (ac && S[name]) S[name](Math.max(0.01, k), at); },
     horn(id, k = 1) { if (!ac) return; (HORNS.find(x => x[0] === id) || HORNS[0])[2](k); },

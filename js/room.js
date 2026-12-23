@@ -1,6 +1,6 @@
 'use strict';
 // Oda: odayı kuranın tarayıcısı "sunucu" olur, diğerleri ona PeerJS (WebRTC) ile bağlanır.
-const PREFIX = 'carst3d-oyun-v1-';
+const PREFIX = 'carst4-oyun-v1-';
 const CODE_WORDS = ['NEON', 'TURBO', 'DRIFT', 'HURDA', 'KAZA', 'MOTOR', 'ASFALT', 'GECE', 'BALCIK', 'KAMYON', 'RAMPA', 'SIREN', 'PISTON', 'EGZOZ', 'LASTIK', 'JANT', 'VITES', 'NITRO', 'KORNA', 'BARIYER'];
 const makeCode = () => CODE_WORDS[(Math.random() * CODE_WORDS.length) | 0] + (10 + ((Math.random() * 90) | 0));
 const MAX_PLAYERS = 8;
@@ -51,14 +51,14 @@ function errText(e) {
 
 const Room = {
   isHost: false, solo: false, myId: null, code: '', peer: null, hostConn: null, relayWs: null, viaRelay: false,
-  conns: new Map(), players: [], laps: 3, phase: 'lobby',
-  states: {}, finishes: {}, hitsMade: {}, firstFin: 0, lastB: 0, nextId: 1,
+  conns: new Map(), players: [], laps: 3, track: 'tokyo', phase: 'lobby',
+  states: {}, finishes: {}, hitsMade: {}, wrecks: {}, bests: {}, firstFin: 0, lastB: 0, nextId: 1,
   onServer: () => {}, onLost: () => {},
 
   reset() {
     const p = this.peer, w = this.relayWs;
     if (w) { w.onclose = w.onmessage = w.onerror = null; try { w.close(); } catch (e) {} }
-    Object.assign(this, { isHost: false, solo: false, myId: null, code: '', peer: null, hostConn: null, relayWs: null, viaRelay: false, players: [], laps: 3, phase: 'lobby', states: {}, finishes: {}, hitsMade: {}, firstFin: 0, nextId: 1 });
+    Object.assign(this, { isHost: false, solo: false, myId: null, code: '', peer: null, hostConn: null, relayWs: null, viaRelay: false, players: [], laps: 3, track: 'tokyo', phase: 'lobby', states: {}, finishes: {}, hitsMade: {}, firstFin: 0, nextId: 1 });
     this.conns = new Map();
     if (p) try { p.destroy(); } catch (e) {}
   },
@@ -235,7 +235,7 @@ const Room = {
     else if (this.hostConn && this.hostConn.open) try { this.hostConn.send(msg); } catch (e) {}
   },
   roster() {
-    this.broadcast({ t: 'roster', players: this.players, laps: this.laps, solo: this.solo, code: this.code });
+    this.broadcast({ t: 'roster', players: this.players, laps: this.laps, solo: this.solo, code: this.code, track: this.track });
   },
 
   // ---------- Oda sahibinin mantığı ----------
@@ -244,7 +244,7 @@ const Room = {
     if (!p) return;
     switch (d.t) {
       case 'ready': if (this.phase !== 'race') { p.ready = !!d.v; this.roster(); } break;
-      case 'st': if (this.phase === 'race' && Array.isArray(d.s)) this.states[id] = d.s.slice(0, 14).map(Number); break;
+      case 'st': if (this.phase === 'race' && Array.isArray(d.s)) this.states[id] = d.s.slice(0, 16).map(Number); break;
       case 'fire':
         if (this.phase === 'race' && d.b) {
           const b = d.b;
@@ -258,11 +258,14 @@ const Room = {
         }
         break;
       case 'horn': this.broadcast({ t: 'horn', id }); break;
-      case 'fx': if (this.phase === 'race' && typeof d.k === 'string') this.broadcast({ t: 'fx', id, k: d.k.slice(0, 12), v: String(d.v || '').slice(0, 12) }); break;
+      case 'fx':
+        if (this.phase !== 'race' || typeof d.k !== 'string') break;
+        if (d.k === 'x') { const by = String(d.v || '').split('|')[7]; if (by && by !== id && this.players.some(q => q.id === by)) this.wrecks[by] = (this.wrecks[by] || 0) + 1; }
+        this.broadcast({ t: 'fx', id, k: d.k.slice(0, 4), v: String(d.v || '').slice(0, 90) }); break;
       case 'lap': { const b = +d.best; if (this.phase === 'race' && b > 3 && b < 3600) this.bests[id] = b; break; }
       case 'finish':
         if (this.phase === 'race' && !this.finishes[id]) {
-          this.finishes[id] = { time: +d.time || 0, wall: d.wall | 0, taken: d.taken | 0, dmg: d.dmg | 0 };
+          this.finishes[id] = { time: +d.time || 0, wall: d.wall | 0, taken: d.taken | 0, dmg: d.dmg | 0, crash: d.crash | 0, air: +d.air || 0 };
           if (!this.firstFin) this.firstFin = performance.now();
           this.broadcast({ t: 'fin', id, time: this.finishes[id].time });
           this.checkEnd();
@@ -271,11 +274,12 @@ const Room = {
     }
   },
   setLaps(n) { if (!this.isHost || this.phase === 'race') return; this.laps = n; this.roster(); },
+  setTrack(id) { if (!this.isHost || this.phase === 'race' || !PIST_ADI[id] || id === this.track) return; this.track = id; this.laps = id === 'ipark' ? 1 : 3; this.players.forEach(p => { p.ready = !!p.host; }); this.roster(); },
   canStart() { return this.isHost && this.phase !== 'race' && this.players.every(p => p.ready || p.host); },
   startRace() {
     if (!this.canStart()) return;
-    this.phase = 'race'; this.states = {}; this.finishes = {}; this.bests = {}; this.hitsMade = {}; this.firstFin = 0;
-    this.broadcast({ t: 'start', laps: this.laps, grid: this.players.map(p => ({ id: p.id, profile: p.profile })) });
+    this.phase = 'race'; this.states = {}; this.finishes = {}; this.bests = {}; this.hitsMade = {}; this.wrecks = {}; this.firstFin = 0;
+    this.broadcast({ t: 'start', laps: this.laps, track: this.track, grid: this.players.map(p => ({ id: p.id, profile: p.profile })) });
   },
   hostTick(now) {
     if (this.phase !== 'race') return;
@@ -288,24 +292,25 @@ const Room = {
   checkEnd() {
     if (this.phase !== 'race') return;
     const all = this.players.length > 0 && this.players.every(p => this.finishes[p.id]);
-    const late = this.firstFin && performance.now() - this.firstFin > 45000;
+    const late = this.firstFin && performance.now() - this.firstFin > (this.track === 'ipark' ? 90000 : 45000);
     if (all || late) this.endRace();
   },
   endRace() {
     this.phase = 'results';
     const rows = this.players.map(p => {
       const s = this.states[p.id] || [], f = this.finishes[p.id];
-      return { id: p.id, profile: p.profile, best: (this.bests || {})[p.id] || null, time: f ? f.time : null, prog: s[5] || 0, wall: f ? f.wall : (s[11] | 0), taken: f ? f.taken : (s[12] | 0), dmg: f ? f.dmg : (s[10] & 15), made: this.hitsMade[p.id] || 0 };
+      return { id: p.id, profile: p.profile, best: (this.bests || {})[p.id] || null, time: f ? f.time : null, prog: s[5] || 0, wall: f ? f.wall : (s[11] | 0), taken: f ? f.taken : (s[12] | 0), dmg: f ? f.dmg : (s[10] | 0), crash: f ? f.crash : (s[14] | 0), air: f ? f.air : (+s[15] || 0), wreck: (this.wrecks || {})[p.id] || 0, made: this.hitsMade[p.id] || 0 };
     });
     rows.sort((a, b) => (a.time != null && b.time != null) ? a.time - b.time : a.time != null ? -1 : b.time != null ? 1 : b.prog - a.prog);
     const top = key => { let best = null; for (const r of rows) if (r[key] > 0 && (!best || r[key] > best[key])) best = r; return best; };
     const awards = [];
     let r;
+    if ((r = top('wreck'))) awards.push({ k: 'haydut', id: r.id, n: r.wreck });
+    if ((r = top('crash'))) awards.push({ k: 'hurda', id: r.id, n: r.crash });
+    if ((r = top('air'))) awards.push({ k: 'ucan', id: r.id, n: Math.round(r.air * 10) / 10 });
     if ((r = top('made'))) awards.push({ k: 'balcik', id: r.id, n: r.made });
-    if ((r = top('taken'))) awards.push({ k: 'miknatis', id: r.id, n: r.taken });
-    if ((r = top('dmg'))) awards.push({ k: 'hurda', id: r.id, n: r.dmg });
     if ((r = top('wall'))) awards.push({ k: 'bariyer', id: r.id, n: r.wall });
-    if (rows.length) awards.push({ k: 'pazar', id: rows[rows.length - 1].id });
+    if (rows.length > 1) awards.push({ k: 'pazar', id: rows[rows.length - 1].id });
     this.broadcast({ t: 'results', rows, awards });
   },
   again() {

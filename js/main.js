@@ -1,274 +1,75 @@
 'use strict';
-// Menü, bekleme odası, sonuç ekranı ve hepsini birbirine bağlayan kod.
+// Menü, bekleme odası, sonuçlar ve ağ mesajlarının dağıtımı.
 (() => {
-  const $ = id => document.getElementById(id);
-  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  let screen = 'menu', myReady = false, lastRoster = null;
+  const $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  let screen = '', myReady = false, roster = null;
+  // ---------- profil ----------
+  let prof = null; for (const k of ['carst4-profile', 'carst3d-profile']) if (!prof) try { prof = JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) {}
+  const raw = prof && typeof prof.name === 'string' ? prof.name.slice(0, 12) : ''; prof = sanitizeProfile(prof || { color: COLORS[(Math.random() * 8) | 0], helmet: COLORS[8], num: 1 + ((Math.random() * 98) | 0) }); prof.name = raw;
+  const save = () => { try { localStorage.setItem('carst4-profile', JSON.stringify(prof)); } catch (e) {} };
+  const showMe = () => { if (screen === 'menu') Game.show([{ id: 'ben', profile: sanitizeProfile(prof) }], 'menu'); };
+  // pist sahnesi ilk seçilişte kurulur
+  const goTrack = async id => { if (Pist.id === id) return true; $('trackLoad').classList.remove('hidden'); try { return await Pist.use(id); } catch (e) { toast('Pist yüklenemedi: ' + e.message); return false; } finally { $('trackLoad').classList.add('hidden'); } };
+  const CN = ['Kırmızı', 'Turuncu', 'Sarı', 'Yeşil', 'Turkuaz', 'Mavi', 'Mor', 'Pembe', 'Beyaz', 'Siyah'], sw = (c, i) => `<button class="sw" data-v="${c}" style="background:${c}" aria-label="${CN[i]}" title="${CN[i]}"></button>`, chip = ([id, n]) => `<button class="chip" data-v="${id}">${n}</button>`;
+  $('colors').innerHTML = $('helmets').innerHTML = COLORS.map(sw).join(''); $('patterns').innerHTML = PATTERNS.map(chip).join(''); $('horns').innerHTML = Snd.HORNS.map(chip).join(''); $('plates').innerHTML = PLATES.map(([id, n, bg]) => `<button class="sw" data-v="${id}" style="background:${bg}" aria-label="${n} plaka" title="${n}"></button>`).join('');
+  const F = [['colors', 'color'], ['helmets', 'helmet'], ['patterns', 'pattern'], ['horns', 'horn'], ['plates', 'plate']], mark = () => F.forEach(([el, k]) => $(el).querySelectorAll('button').forEach(b => { const on = b.dataset.v === prof[k]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }));
+  F.forEach(([el, k]) => $(el).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; Snd.ensure(); prof[k] = b.dataset.v; mark(); save(); if (k === 'horn') Snd.horn(prof.horn); else { Snd.play('click'); showMe(); } }));
+  $('name').value = prof.name; $('num').value = prof.num; $('name').addEventListener('input', () => { prof.name = $('name').value.slice(0, 12); save(); $('menuMsg').textContent = ''; });
+  $('num').addEventListener('input', () => { const v = $('num').value.replace(/\D/g, '').slice(0, 2); if (v !== $('num').value) $('num').value = v; if (v !== '') { prof.num = +v; save(); showMe(); } }); $('num').addEventListener('blur', () => { $('num').value = prof.num; }); mark();
 
-  // ---------- 3D önizleme ve küçük resimler ----------
-  const Pv = (() => {
-    const cv = $('preview');
-    const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true });
-    r.setPixelRatio(1); r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.NoToneMapping;
-    const sc = new THREE.Scene();
-    sc.background = new THREE.Color(0x1b1446);
-    sc.add(new THREE.HemisphereLight(0xa9b4ff, 0x6a3d8a, 1.5));
-    const k1 = new THREE.DirectionalLight(0xffffff, 2.6); k1.position.set(-4, 5, 3); sc.add(k1);
-    const k2 = new THREE.DirectionalLight(0xff5fae, 1.2); k2.position.set(5, 3, -4); sc.add(k2);
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(2.5, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x1a1d3a, roughness: 0.4, metalness: 0.4 }));
-    sc.add(floor);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(2.4, 2.55, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff2e88 }));
-    ring.position.y = 0.01; sc.add(ring);
-    const cam = new THREE.PerspectiveCamera(32, cv.width / cv.height, 0.1, 100);
-    cam.position.set(3.7, 2.1, 3.7); cam.lookAt(0, 0.6, 0);
-    let car = null, key = '';
-    function use(p, dmg) {
-      const k = JSON.stringify(p) + '|' + (dmg || 0);
-      if (k === key) return;
-      if (car) Cars.remove(car);
-      car = Cars.make('pv' + (dmg || 0), p, sc); car.label.visible = false;
-      if (dmg) car.setDamage(dmg);
-      key = k;
-    }
-    function draw(p, ang, dmg) {
-      use(p, dmg);
-      Cars.pose(car, { x: 0, y: 0, a: ang, h: 0, pitch: 0, roll: 0, speed: 0, steer: Math.sin(ang * 2.2) * 0.6, lean: 0, slimed: false, fire: false, alpha: 1, dt: 0, showLabel: false });
-      r.render(sc, cam);
-    }
-    const cache = {};
-    function thumb(p, dmg) {
-      const k = JSON.stringify(p) + '|' + (dmg || 0);
-      if (!cache[k]) { draw(p, 0.5, dmg); cache[k] = cv.toDataURL('image/jpeg', 0.85); }
-      return cache[k];
-    }
-    return { draw, thumb };
-  })();
+  function show(n) { screen = n; for (const s of ['menu', 'lobby', 'results']) $(s).classList.toggle('hidden', s !== n); document.body.classList.toggle('racing', n === 'race'); document.body.classList.toggle('lobby', n === 'lobby'); document.body.classList.toggle('res', n === 'results'); document.body.classList.toggle('touch', n === 'race' && !$('touch').classList.contains('hidden')); if (n === 'menu') showMe(); }
+  let tt = 0; const toast = t => { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('on'), 2200); };
+  const ready = () => { if (!prof.name.trim()) { $('menuMsg').textContent = 'Önce ismini yaz.'; $('name').focus(); return null; } return sanitizeProfile(prof); }, busy = on => ['bHost', 'bJoin', 'bSolo'].forEach(i => { $(i).disabled = on; }), say = t => { $('menuMsg').textContent = t; };
+  $('bHost').addEventListener('click', () => { Snd.ensure(); const p = ready(); if (!p) return; busy(true); say('Oda kuruluyor...'); Room.host(p, err => { busy(false); say(err || ''); if (!err) { myReady = true; show('lobby'); } }); });
+  const join = () => { Snd.ensure(); const p = ready(); if (!p) return; const c = $('code').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length < 3) { say('Oda kodunu yaz, örneğin TURBO42.'); $('code').focus(); return; } busy(true); say('Odaya bağlanılıyor...'); Room.join(c, p, err => { busy(false); say(err || ''); if (!err) { myReady = false; show('lobby'); } }); };
+  $('bJoin').addEventListener('click', join); $('code').addEventListener('keydown', e => { if (e.key === 'Enter') join(); }); $('bSolo').addEventListener('click', () => { Snd.ensure(); const p = ready(); if (!p) return; Room.practice(p); myReady = true; show('lobby'); });
 
-  // ---------- Profil ----------
-  let prof;
-  try { prof = JSON.parse(localStorage.getItem('carst3d-profile') || 'null'); } catch (e) { prof = null; }
-  const rawName = prof && typeof prof.name === 'string' ? prof.name : '';
-  prof = sanitizeProfile(prof || { color: COLORS[(Math.random() * 7) | 0], helmet: COLORS[7] });
-  prof.name = rawName.slice(0, 12);
-  const saveProf = () => { try { localStorage.setItem('carst3d-profile', JSON.stringify(prof)); } catch (e) {} };
-
-  const sw = c => `<button class="sw" data-v="${c}" style="background:${c}" aria-label="Renk ${c}"></button>`;
-  $('colors').innerHTML = COLORS.map(sw).join('');
-  $('helmets').innerHTML = COLORS.map(sw).join('');
-  $('patterns').innerHTML = PATTERNS.map(([id, n]) => `<button class="chip" data-v="${id}">${n}</button>`).join('');
-  $('horns').innerHTML = Snd.HORNS.map(([id, n]) => `<button class="chip" data-v="${id}">${n}</button>`).join('');
-  $('plates').innerHTML = PLATES.map(([id, n, bg]) => `<button class="sw" data-v="${id}" style="background:${bg}" aria-label="Plaka ${n}" title="${n}"></button>`).join('');
-  $('name').value = prof.name;
-  $('num').value = prof.num;
-  const FIELDS = [['colors', 'color'], ['helmets', 'helmet'], ['patterns', 'pattern'], ['horns', 'horn'], ['plates', 'plate']];
-  function mark() {
-    FIELDS.forEach(([el, key]) => $(el).querySelectorAll('button').forEach(b => { const on = b.dataset.v === prof[key]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }));
+  // ---------- bekleme odası ----------
+  $('lapBtns').innerHTML = [1, 3, 5].map(n => `<button class="chip" data-n="${n}">${n}</button>`).join(''); $('lapBtns').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { Room.setLaps(+b.dataset.n); Snd.play('click'); } });
+  $('trackBtns').innerHTML = Object.keys(PIST_ADI).map(id => `<button class="chip" data-id="${id}">${PIST_ADI[id]}</button>`).join(''); $('trackBtns').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { Room.setTrack(b.dataset.id); Snd.play('click'); } });
+  $('bReady').addEventListener('click', () => { myReady = !myReady; Room.send({ t: 'ready', v: myReady }); Snd.play('click'); }); $('bStart').addEventListener('click', () => { Snd.ensure(); Room.startRace(); }); const leave = () => { Game.stop(); Room.reset(); show('menu'); }; $('bLeave').addEventListener('click', leave); $('bMenu').addEventListener('click', leave);
+  $('bCopy').addEventListener('click', () => { const l = location.origin + location.pathname + '#' + Room.code; if (navigator.clipboard) navigator.clipboard.writeText(l).then(() => toast('Davet bağlantısı kopyalandı'), () => toast('Kod: ' + Room.code)); else toast('Kod: ' + Room.code); });
+  let lineup = '';
+  function lobby(m) {
+    roster = m; const P = m.players; $('roomCode').textContent = m.solo ? 'Antrenman' : m.code || Room.code; $('bCopy').classList.toggle('hidden', !!m.solo); document.querySelector('.code .fl').classList.toggle('hidden', !!m.solo);
+    $('lobbyHint').textContent = m.solo ? 'Pisti tek başına öğren. Kardeşlerinle oynamak için menüden oda kur.' : Room.isHost ? 'Bağlantıyı gönder ya da kodu söyle. Oyun senin tarayıcından yürüyor, yarış boyunca bu sekmeyi açık tut.' : 'Herkes hazır olunca oda sahibi yarışı başlatacak.';
+    $('players').innerHTML = P.map(p => `<li class="${p.ready || p.host ? 'ok' : ''}"><i style="background:${p.profile.color}">${p.profile.num}</i><span>${esc(p.profile.name)}${p.id === Room.myId && !m.solo ? ' (sen)' : ''}</span>${m.solo ? '' : `<small>${p.host ? 'Oda sahibi' : p.ready ? 'Hazır' : 'Bekliyor'}</small>`}</li>`).join('');
+    $('lapBtns').querySelectorAll('button').forEach(b => { b.classList.toggle('on', +b.dataset.n === m.laps); b.disabled = !Room.isHost; }); const me = P.find(p => p.id === Room.myId); if (me) myReady = me.ready; $('bReady').classList.toggle('hidden', Room.isHost); $('bReady').textContent = myReady ? 'Hazır değilim' : 'Hazırım'; $('bStart').classList.toggle('hidden', !Room.isHost); $('bStart').disabled = !Room.canStart();
+    const w = P.filter(p => !p.ready && !p.host).length; $('lobbyMsg').textContent = Room.isHost ? (m.solo ? '' : P.length === 1 ? 'Kardeşlerini bekliyorsun. İstersen tek başına da başlayabilirsin.' : w ? w + ' kişi daha hazır olmalı.' : 'Herkes hazır, bas gaza!') : myReady ? '' : 'Hazır olunca düğmeye bas.';
+    $('trackBtns').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.id === m.track); b.disabled = !Room.isHost; });
+    const tr = PIST_ADI[m.track] ? m.track : 'tokyo', key = JSON.stringify([tr, ...P.map(p => [p.id, p.profile])]); if (screen === 'lobby' && key !== lineup) { lineup = key; if (Pist.id === tr) Game.show(P, 'lobby'); else goTrack(tr).then(ok => { if (!ok) { lineup = ''; return; } if (screen === 'lobby' && lineup === key) Game.show(P, 'lobby'); }); }
   }
-  FIELDS.forEach(([el, key]) => $(el).addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b) return;
-    Snd.ensure();
-    prof[key] = b.dataset.v; mark(); saveProf();
-    if (key === 'horn') Snd.horn(prof.horn); else Snd.play('click');
-  }));
-  $('name').addEventListener('input', () => { prof.name = $('name').value.slice(0, 12); saveProf(); $('menuMsg').textContent = ''; });
-  $('num').addEventListener('input', () => {
-    const v = $('num').value.replace(/\D/g, '').slice(0, 2);
-    if (v !== $('num').value) $('num').value = v;
-    if (v !== '') { prof.num = +v; saveProf(); }
-  });
-  $('num').addEventListener('blur', () => { $('num').value = prof.num; });
-  mark();
 
-  (function loop(now) {
-    requestAnimationFrame(loop);
-    if (screen !== 'menu') return;
-    Pv.draw(Object.assign({}, prof, { name: prof.name.trim() || 'Sürücü' }), now / 1600, 0);
-  })(performance.now());
-
-  // ---------- Ekranlar ----------
-  function show(name) {
-    screen = name;
-    ['menu', 'lobby', 'results'].forEach(s => $(s).classList.toggle('hidden', s !== name));
-  }
-  let toastT = 0;
-  function toast(text) {
-    const t = $('toast'); t.textContent = text; t.classList.add('on');
-    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2200);
-  }
-  function profileForPlay() {
-    if (!prof.name.trim()) { $('menuMsg').textContent = 'Önce ismini yaz.'; $('name').focus(); return null; }
-    return sanitizeProfile(prof);
-  }
-  const busy = on => ['bHost', 'bJoin', 'bSolo'].forEach(id => { $(id).disabled = on; });
-
-  $('bHost').addEventListener('click', () => {
-    Snd.ensure();
-    const p = profileForPlay(); if (!p) return;
-    busy(true); $('menuMsg').textContent = ''; toast('Oda kuruluyor...');
-    Room.host(p, err => { busy(false); if (err) { $('menuMsg').textContent = err; return; } myReady = true; show('lobby'); });
-  });
-  const doJoin = () => {
-    Snd.ensure();
-    const p = profileForPlay(); if (!p) return;
-    const code = $('code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (code.length < 3) { $('menuMsg').textContent = 'Oda kodunu yaz (örneğin TURBO42).'; $('code').focus(); return; }
-    busy(true); $('menuMsg').textContent = ''; toast('Odaya bağlanılıyor...');
-    Room.join(code, p, err => { busy(false); if (err) { $('menuMsg').textContent = err; return; } myReady = false; show('lobby'); });
-  };
-  $('bJoin').addEventListener('click', doJoin);
-  $('code').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
-  $('bSolo').addEventListener('click', () => {
-    Snd.ensure();
-    const p = profileForPlay(); if (!p) return;
-    Room.practice(p); myReady = true; show('lobby');
-  });
-
-  // ---------- Bekleme odası ----------
-  $('lapBtns').innerHTML = [1, 3, 5].map(n => `<button class="chip" data-n="${n}">${n} tur</button>`).join('');
-  $('lapBtns').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { Room.setLaps(+b.dataset.n); Snd.play('click'); } });
-  $('bReady').addEventListener('click', () => { myReady = !myReady; Room.send({ t: 'ready', v: myReady }); Snd.play('click'); });
-  $('bStart').addEventListener('click', () => { Snd.ensure(); Room.startRace(); });
-  $('bLeave').addEventListener('click', leave);
-  $('bCopy').addEventListener('click', () => {
-    const c = Room.code, link = location.origin + location.pathname + '#' + c;
-    if (navigator.clipboard) navigator.clipboard.writeText(link).then(() => toast('Davet bağlantısı kopyalandı'), () => toast('Kod: ' + c));
-    else toast('Kod: ' + c);
-  });
-
-  function renderLobby(m) {
-    lastRoster = m;
-    $('roomCode').textContent = m.solo ? 'Antrenman' : (m.code || Room.code);
-    $('bCopy').classList.toggle('hidden', !!m.solo);
-    $('lobbyHint').textContent = m.solo ? 'Pisti tek başına dene. Kardeşlerinle oynamak için menüden "Oda kur" seç.'
-      : Room.isHost ? 'Davet bağlantısını kardeşlerine gönder ya da kodu söyle. Oyun senin tarayıcından yürüyor: yarışta bu sekmeyi açık ve önde tut.'
-        : 'Herkes gelince oda sahibi yarışı başlatacak. En fazla 8 kişi.';
-    $('players').innerHTML = m.players.map(p => `<li><img alt="" src="${Pv.thumb(p.profile, 0)}"><div><div class="nm">${esc(p.profile.name)}${p.id === Room.myId ? ' (sen)' : ''}</div>${p.host ? '<span class="badge host">Oda sahibi</span>' : p.ready ? '<span class="badge ok">Hazır</span>' : '<span class="badge">Bekliyor</span>'}</div></li>`).join('');
-    $('lapBtns').querySelectorAll('button').forEach(b => { b.classList.toggle('on', +b.dataset.n === m.laps); b.disabled = !Room.isHost; });
-    const mine = m.players.find(p => p.id === Room.myId);
-    if (mine) myReady = mine.ready;
-    $('bReady').classList.toggle('hidden', Room.isHost);
-    $('bReady').textContent = myReady ? 'Hazır değilim' : 'Hazırım';
-    $('bStart').classList.toggle('hidden', !Room.isHost);
-    $('bStart').disabled = !Room.canStart();
-    const others = m.players.length - 1, waiting = m.players.filter(p => !p.ready && !p.host).length;
-    $('lobbyMsg').textContent = Room.isHost
-      ? (m.solo ? 'Hazır olunca başlat.' : others === 0 ? 'Kardeşlerini bekliyorsun. İstersen tek başına da başlatabilirsin.' : waiting ? waiting + ' kişinin "Hazırım" demesi bekleniyor.' : 'Herkes hazır, bas gaza!')
-      : (myReady ? 'Oda sahibi yarışı başlatacak.' : 'Hazır olunca "Hazırım" de.');
-  }
-  function leave() { Game.stop(); Room.reset(); show('menu'); }
-
-  // ---------- Sonuçlar ----------
-  const AW = {
-    balcik: ['Balçık Kralı', n => n + ' kez balçıkladı'],
-    miknatis: ['Balçık Mıknatısı', n => n + ' kez balçık yedi'],
-    hurda: ['Hurda Yığını', n => n + ' parça hasar, hâlâ çalışıyor'],
-    bariyer: ['Bariyer Sevdalısı', n => 'Bariyerlere ' + n + ' kez sarıldı'],
-    pazar: ['Pazar Şoförü', () => 'Sonuncu. Ehliyeti çekilişten çıkmış.'],
-  };
-  let awardTimers = [];
-  function showResults(m) {
-    show('results');
-    awardTimers.forEach(clearTimeout); awardTimers = [];
-    const rows = Array.isArray(m.rows) ? m.rows : [];
-    Snd.play('finish');
-    const order = [1, 0, 2].filter(i => rows[i]);
-    $('podium').innerHTML = order.map(i => `<div class="pod p${i + 1}"><img alt="" src="${Pv.thumb(sanitizeProfile(rows[i].profile), rows[i].dmg | 0)}"><div class="nm">${esc(rows[i].profile.name)}</div><div class="blk">${i + 1}</div></div>`).join('');
-    // yarışın en hızlı turu işaretlenir
-    let fast = 0; for (const r of rows) if (r.best > 0 && (!fast || r.best < fast)) fast = r.best;
-    $('table').innerHTML = rows.map((r, i) => `<li><span class="pl">${i + 1}.</span><span class="tn">${esc(r.profile.name)}</span><span class="tb${r.best > 0 && r.best === fast ? ' fast' : ''}">${r.best > 0 ? 'en iyi tur ' + Game.fmtLap(+r.best) : ''}</span><span class="tm">${r.time != null ? Game.fmt(r.time) : 'Bitiremedi'}</span></li>`).join('');
-    const byId = id => rows.find(r => r.id === id);
-    const aws = (Array.isArray(m.awards) ? m.awards : []).filter(a => AW[a.k] && byId(a.id));
-    $('awards').innerHTML = aws.map((a, i) => {
-      const r = byId(a.id), [title, desc] = AW[a.k];
-      return `<div class="aw${a.k === 'pazar' ? ' gold' : ''}" style="animation-delay:${0.6 + i * 0.9}s"><img alt="" src="${Pv.thumb(sanitizeProfile(r.profile), r.dmg | 0)}"><b>${title}</b><div class="who">${esc(r.profile.name)}</div><p>${esc(desc(a.n | 0))}</p></div>`;
-    }).join('');
-    aws.forEach((a, i) => awardTimers.push(setTimeout(() => Snd.play(a.k === 'pazar' ? 'applause' : 'ding'), (0.6 + i * 0.9) * 1000)));
-    $('bAgain').classList.toggle('hidden', !Room.isHost);
-    $('resMsg').textContent = Room.isHost ? '' : 'Oda sahibi "Tekrar yarış" deyince bekleme odasına döneceksin.';
+  // ---------- sonuçlar ----------
+  const AW = { haydut: ['Pist Haydudu', n => n + ' kişiyi hurdaya çevirdi'], hurda: ['Yürüyen Hurda', n => n + ' kez paramparça oldu'], ucan: ['Uçan Kart', n => n + ' saniye havada kaldı'], balcik: ['Balçık Kralı', n => n + ' kez isabet ettirdi'], bariyer: ['Bariyer Sevdalısı', n => 'Bariyere ' + n + ' kez sarıldı'], pazar: ['Pazar Şoförü', () => 'Sonuncu. Ehliyeti çekilişten çıkmış.'] }; let at = [];
+  function results(m) {
+    const R = (Array.isArray(m.rows) ? m.rows : []).map(r => Object.assign(r, { profile: sanitizeProfile(r.profile) })); show('results'); Game.show(R, 'podium'); Snd.play('finish'); at.forEach(clearTimeout); at = []; const i = R.findIndex(r => r.id === Room.myId); $('resT').textContent = R.length > 1 && i === 0 ? 'Kazandın!' : 'Yarış bitti'; const fast = Math.min(...R.map(r => r.best > 0 ? r.best : 1e9));
+    $('table').innerHTML = R.map((r, i) => `<li><span class="p">${i + 1}</span><b>${esc(r.profile.name)}</b><span class="t">${r.time != null ? Game.fmt(+r.time) : 'Bitiremedi'}</span>${r.best > 0 ? `<small class="${r.best === fast && R.length > 1 ? 'fast' : ''}">${r.best === fast && R.length > 1 ? 'Yarışın en hızlı turu' : 'En iyi tur'} ${Game.fmt(+r.best, 2)}</small>` : ''}</li>`).join('');
+    const A = (Array.isArray(m.awards) ? m.awards : []).filter(a => AW[a.k] && R.some(r => r.id === a.id)); $('awards').innerHTML = A.map((a, i) => { const [t, d] = AW[a.k]; return `<div class="aw" style="animation-delay:${.7 + i * .6}s"><b>${t}</b><span>${esc(R.find(r => r.id === a.id).profile.name)}</span><p>${esc(d(+a.n || 0))}</p></div>`; }).join(''); A.forEach((a, i) => at.push(setTimeout(() => Snd.play(a.k === 'pazar' ? 'applause' : 'ding'), (.7 + i * .6) * 1000)));
+    $('bAgain').classList.toggle('hidden', !Room.isHost); $('resMsg').textContent = Room.isHost ? '' : 'Oda sahibi tekrar yarış deyince bekleme odasına döneceksin.';
   }
   $('bAgain').addEventListener('click', () => Room.again());
-  $('bMenu').addEventListener('click', leave);
 
-  // ---------- Sunucudan gelen mesajlar ----------
   Room.onServer = m => {
     if (!m || typeof m !== 'object') return;
     switch (m.t) {
-      case 'roster':
-        if (Array.isArray(m.players)) { renderLobby(m); if (screen === 'menu' && !Game.racing) show('lobby'); }
-        break;
+      case 'roster': if (Array.isArray(m.players)) { m.players.forEach(p => { p.profile = sanitizeProfile(p.profile); }); if (screen === 'menu' && !Game.racing) { lineup = ''; show('lobby'); } lobby(m); } break;
       case 'joined': if (m.id !== Room.myId) { toast(m.name + ' odaya geldi'); Snd.play('ding'); } break;
-      case 'start':
-        if (!Array.isArray(m.grid)) break;
-        ['menu', 'lobby', 'results'].forEach(s => $(s).classList.add('hidden'));
-        screen = 'race';
-        Game.start({ laps: m.laps, grid: m.grid.map(g => ({ id: g.id, profile: sanitizeProfile(g.profile) })), myId: Room.myId });
-        break;
-      case 'S': Game.onStates(m); break;
-      case 'fire': Game.onFire(m); break;
-      case 'hit': Game.onHit(m); break;
-      case 'horn': Game.onHorn(m); break;
-      case 'fx': Game.onFx(m); break;
-      case 'fin': Game.onFin(m); break;
+      case 'start': if (Array.isArray(m.grid)) { const t0 = performance.now(), run = () => { if (!Room.myId) return; Game.start({ t0, laps: m.laps, grid: m.grid.map(g => ({ id: g.id, profile: sanitizeProfile(g.profile) })), myId: Room.myId }); show('race'); }, tr = PIST_ADI[m.track] ? m.track : 'tokyo'; if (Pist.id === tr) run(); else goTrack(tr).then(ok => { if (ok) run(); else if (Room.myId) { leave(); toast('Pist inmediği için odadan çıkıldı. Bağlantını kontrol edip tekrar katıl.'); } }); } break;
+      case 'S': Game.onStates(m); break; case 'fire': Game.onFire(m); break; case 'hit': Game.onHit(m); break; case 'horn': Game.onHorn(m); break; case 'fx': Game.onFx(m); break; case 'fin': Game.onFin(m); break;
       case 'left': Game.onLeft(m); if (m.id !== Room.myId) toast(m.name + ' ayrıldı'); break;
-      case 'results': Game.stop(); showResults(m); break;
-      case 'lobby': Game.stop(); show('lobby'); if (lastRoster) renderLobby(lastRoster); break;
+      case 'results': Game.stop(); results(m); break;
+      case 'lobby': Game.stop(); lineup = ''; show('lobby'); if (roster) lobby(roster); break;
     }
   };
-  Room.onLost = () => {
-    Game.stop(); Room.reset(); show('menu');
-    $('menuMsg').textContent = 'Oda sahibiyle bağlantı koptu. Oda kapanmış olabilir.';
-  };
+  Room.onLost = () => { leave(); say('Oda sahibiyle bağlantı koptu. Oda kapanmış olabilir.'); };
 
-  // ---------- Ses düğmeleri ----------
-  function soundUI() {
-    const s = Snd.state;
-    $('bMusic').classList.toggle('off', !s.music); $('bMusic').setAttribute('aria-pressed', s.music);
-    $('bSfx').classList.toggle('off', !s.sfx); $('bSfx').setAttribute('aria-pressed', s.sfx);
-  }
-  $('bMusic').addEventListener('click', () => { Snd.ensure(); Snd.toggle('music'); soundUI(); });
-  $('bSfx').addEventListener('click', () => { Snd.ensure(); Snd.toggle('sfx'); soundUI(); });
-  const GFX = { auto: 'otomatik', high: 'yüksek', low: 'hızlı', min: 'en hızlı' };
-  const GFX_TIP = { auto: 'Otomatik: oyun takılırsa görüntü kendiliğinden sadeleşir', high: 'Yüksek: parlama efektleri hep açık', low: 'Hızlı: parlama kapalı', min: 'En hızlı: zayıf bilgisayarlar için düşük çözünürlük' };
-  const gfxUI = () => { $('bGfx').textContent = 'Grafik: ' + GFX[City.quality] + (City.quality === 'auto' && City.level > 0 ? ' (' + (5 - City.level) + '/5)' : ''); };
-  $('bGfx').addEventListener('click', () => { City.setQuality(City.MODES[(City.MODES.indexOf(City.quality) + 1) % City.MODES.length]); gfxUI(); toast(GFX_TIP[City.quality]); });
-  City.onLevel = gfxUI;
-  gfxUI();
-  soundUI();
-  addEventListener('pointerdown', () => Snd.ensure());
-  addEventListener('keydown', () => Snd.ensure());
-
-  const h = location.hash.replace('#', '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (h) $('code').value = h;
-  // ---------- Ölçüm (F3 ya da adres sonuna ?olcum=1) ----------
-  // Oyun kasıyorsa nedenini gösterir: kare hızı, çözünürlük, grafik kademesi ve tarayıcının kullandığı ekran kartı.
-  {
-    const el = document.createElement('div'); el.id = 'perf'; document.body.appendChild(el);
-    const raw = City.gpuName, software = City.softwareGpu;
-    const gpu = raw.replace(/^ANGLE \((.*)\)$/, '$1').split(',').slice(0, 2).join(',').replace(/\(0x[0-9a-f]+\)/gi, '').trim().slice(0, 64);
-    let on = /[?&]olcum=1/.test(location.search), t0 = performance.now(), last = t0, n = 0, acc = 0, worst = 0, seen = -1;
-    const set = v => { on = v; el.classList.toggle('hidden', !on); };
-    const loop = now => {
-      requestAnimationFrame(loop);
-      if (Game.frames === seen) return;                       // yalnızca oyunun gerçekten çizdiği kareler sayılır
-      seen = Game.frames;
-      const d = now - last; last = now;
-      if (!on) return;
-      n++; acc += d; worst = Math.max(worst, d);
-      if (now - t0 < 500) return;
-      const cv = City.renderer.domElement;
-      const inf = City.renderer.info.render;
-      el.textContent = Math.round(1000 * n / acc) + ' kare/sn · en yavaş kare ' + Math.round(worst) + ' ms\n' + cv.width + '×' + cv.height + ' · grafik ' + GFX[City.quality] + ' · kademe ' + (5 - City.level) + '/5\n' + inf.calls + ' çizim · ' + Math.round(inf.triangles / 1000) + ' bin üçgen\n' + gpu + (software ? '\nEKRAN KARTI KULLANILMIYOR' : '');
-      t0 = now; n = acc = worst = 0;
-    };
-    requestAnimationFrame(loop);
-    set(on);
-    addEventListener('keydown', e => { if (e.code === 'F3') { e.preventDefault(); set(!on); } });
-    // tarayıcı ekran kartını kullanmıyorsa oyun çok kasar: en hızlı kademeye geç ve nedenini söyle
-    if (software) {
-      $('menuMsg').textContent = 'Tarayıcın ekran kartını kullanmıyor, oyun bu yüzden kasabilir. Chrome: Ayarlar > Sistem > "Kullanılabilir olduğunda grafik hızlandırmayı kullan" seçeneğini aç ve Chrome\'u yeniden başlat.';
-    }
-  }
-
-  $('loading').classList.add('hidden');
-  show('menu');
+  // ---------- ses ve grafik ----------
+  const ui = () => { const s = Snd.state; for (const [b, k] of [['bMusic', 'music'], ['bSfx', 'sfx']]) { $(b).classList.toggle('off', !s[k]); $(b).setAttribute('aria-pressed', !!s[k]); } $('bGfx').textContent = 'Grafik: ' + G[Gfx.quality]; }, G = { auto: 'otomatik', high: 'yüksek', low: 'hızlı', min: 'en hızlı' };
+  $('bMusic').addEventListener('click', () => { Snd.ensure(); Snd.toggle('music'); ui(); }); $('bSfx').addEventListener('click', () => { Snd.ensure(); Snd.toggle('sfx'); ui(); }); $('bGfx').addEventListener('click', () => { Gfx.setQuality(Gfx.MODES[(Gfx.MODES.indexOf(Gfx.quality) + 1) % 4]); ui(); }); ui();
+  addEventListener('pointerdown', () => Snd.ensure()); addEventListener('keydown', () => Snd.ensure());
+  if (Gfx.softwareGpu) say('Tarayıcın ekran kartını kullanmıyor, oyun kasabilir. Chrome\'da Ayarlar > Sistem > grafik hızlandırmayı aç.');
+  // F3: ölçüm
+  { let on = /[?&]olcum=1/.test(location.search), t0 = performance.now(), f0 = 0; const e = $('perf'); e.classList.toggle('hidden', !on); addEventListener('keydown', k => { if (k.code === 'F3') { k.preventDefault(); on = !on; e.classList.toggle('hidden', !on); } }); setInterval(() => { const n = performance.now(), f = Game.frames; if (on) { const i = Gfx.renderer.info.render; e.textContent = `${Math.round((f - f0) * 1000 / (n - t0))} kare/sn\n${Gfx.size.join('×')}  kademe ${5 - Gfx.level}/5\n${i.calls} çizim  ${Math.round(i.triangles / 1000)} bin üçgen\n${Gfx.gpuName.replace(/^ANGLE \(/, '').slice(0, 60)}`; } t0 = n; f0 = f; }, 500); }
+  const h = location.hash.replace('#', '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (h) $('code').value = h; Game.setTrack(); $('loading').classList.add('hidden'); show('menu');
 })();

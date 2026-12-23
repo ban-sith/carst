@@ -2,119 +2,78 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Carst</title>
-<meta name="description" content="Carst: gece şehrinde 3D, kaotik, çevrimiçi kart yarışı. Oda kur, kodu gönder, arabalarınızı birbirinize vurup parçalayın.">
+<meta name="description" content="Tokyo gecesinde çevrimiçi karting. Oda kur, kardeşlerini pervaneye it, akordeona dönmüş kartla yarışı bitir.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Russo+One&family=Rubik:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=11">
+<link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Russo+One&family=Rubik:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=110">
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="lines"></div>
-<div id="slime"></div>
-<div id="impact"></div>
-<div id="ono"></div>
-<div id="loading">Şehir yükleniyor...</div>
+<div id="lines"></div><div id="splat"><i></i><i></i><i></i><i></i><i></i></div><div id="impact"></div>
+
+<div id="loading"><strong>CARST</strong><div class="lb"><i id="loadbar"></i></div><span id="loadmsg">Tokyo kuruluyor</span></div>
 
 <section id="menu" class="screen hidden">
-  <div class="card">
-    <header class="brand">
-      <h1>Carst</h1>
-      <p>Anime gece şehrinde gerçek kart sürüşü. Sert çarparsan araban dağılır, sen direksiyonla kalırsın.</p>
-    </header>
-    <div class="maker">
-      <canvas id="preview" width="640" height="440"></canvas>
-      <div class="opts">
-        <label for="name">İsmin</label>
-        <input id="name" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Sürücü adı">
-        <div class="lbl">Araba rengi</div><div id="colors" class="row"></div>
-        <label for="num">Numara ve plaka rengi</label>
-        <div class="row numrow"><input id="num" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="7" aria-label="Araç numarası, 0 ile 99 arası"><div id="plates" class="row"></div></div>
-        <div class="lbl">Kask rengi</div><div id="helmets" class="row"></div>
-        <div class="lbl">Kask deseni</div><div id="patterns" class="row"></div>
-        <div class="lbl">Korna <small>(tıkla, dinle)</small></div><div id="horns" class="row"></div>
-      </div>
+  <header class="brand"><h1>CARST</h1><p>Tokyo gecesinde ve İstanbul Park'ta karting. Çarp, akordeon ol, toplan, devam et.</p></header>
+  <p class="poke">Karta tıkla, dayanıklılığını dene</p>
+  <div class="side">
+    <div class="play">
+      <label class="fl" for="name">İsmin</label>
+      <input id="name" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Sürücü adı">
+      <button id="bHost" class="btn hot">Oda kur</button>
+      <div class="join"><input id="code" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Oda kodu" aria-label="Oda kodu"><button id="bJoin" class="btn cool">Katıl</button></div>
+      <button id="bSolo" class="btn line">Tek başına sür</button>
+      <p id="menuMsg" class="msg" role="status"></p>
     </div>
-    <div class="actions">
-      <button id="bHost" class="big primary">Oda kur</button>
-      <div class="join">
-        <input id="code" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Oda kodu" aria-label="Oda kodu">
-        <button id="bJoin" class="big blue">Katıl</button>
-      </div>
+    <div class="garage">
+      <div class="f"><span class="fl">Kart rengi</span><div id="colors" class="row"></div></div>
+      <div class="f"><label class="fl" for="num">Numara ve plaka</label><div class="row"><input id="num" inputmode="numeric" maxlength="2" autocomplete="off" aria-label="Kart numarası, 0 ile 99 arası"><div id="plates" class="row"></div></div></div>
+      <div class="f"><span class="fl">Kask rengi</span><div id="helmets" class="row"></div></div>
+      <div class="f"><span class="fl">Kask deseni</span><div id="patterns" class="row"></div></div>
+      <div class="f"><span class="fl">Korna</span><div id="horns" class="row"></div></div>
     </div>
-    <p id="menuMsg" class="msg"></p>
-    <p class="keys">Ok tuşları veya WASD ile sür. Viraja girerken frenle; virajda gazı kesersen ya da frene basarsan arka kayar, gaza basınca toparlar. <b>Boşluk</b> balçık atar, <b>H</b> korna çalar. <button id="bSolo" class="link">Tek başına dene</button></p>
   </div>
 </section>
 
 <section id="lobby" class="screen hidden">
-  <div class="card">
-    <div class="codebox">
-      <span>Oda kodu</span>
-      <strong id="roomCode">----</strong>
-      <button id="bCopy">Davet bağlantısını kopyala</button>
-    </div>
-    <p id="lobbyHint" class="hint"></p>
+  <div class="code"><span class="fl">Oda kodu</span><strong id="roomCode">----</strong><button id="bCopy" class="btn line">Davet bağlantısını kopyala</button></div>
+  <div class="dock">
+    <p id="lobbyHint"></p>
     <ul id="players"></ul>
-    <div class="laps"><span class="lbl">Tur sayısı</span><div id="lapBtns" class="row"></div></div>
-    <div class="actions">
-      <button id="bReady" class="big blue">Hazırım</button>
-      <button id="bStart" class="big primary">Yarışı başlat</button>
-      <button id="bLeave" class="link">Odadan çık</button>
-    </div>
-    <p id="lobbyMsg" class="note"></p>
+    <div class="acts"><div class="laps"><span class="fl">Pist</span><div id="trackBtns" class="row"></div><span class="fl">Tur</span><div id="lapBtns" class="row"></div></div><button id="bReady" class="btn cool">Hazırım</button><button id="bStart" class="btn hot">Yarışı başlat</button><button id="bLeave" class="btn line">Çık</button></div>
+    <p id="lobbyMsg" class="msg" role="status"></p>
   </div>
 </section>
 
 <section id="hud" class="hidden">
-  <div class="hud-l"><div id="hLap">Tur 1/3</div><div id="hTime">0:00.0</div><div id="hBest"></div></div>
-  <div id="hRank"><span id="hPos">1.</span><small id="hOf">/1</small></div>
-  <canvas id="mini" width="360" height="250"></canvas>
-  <div class="hud-b">
-    <div id="hSpd"><b id="hSpeed">0</b><span>km/sa</span></div>
-    <div id="hCool"><div id="hCoolFill"></div><span>Balçık</span></div>
-    <div id="hDmg">Sapasağlam</div>
-  </div>
-  <div id="banner"></div>
-  <div id="tag"></div>
-  <div id="help">Ok tuşları / WASD: sür · Aşağı/S: fren · Virajda frene dokun: yanla, uzun tut: turbo · Boşluk: balçık · H: korna</div>
+  <div class="tl"><div id="hPosW"><b id="hPos">1</b><small id="hOf">/1</small></div><div class="times"><div id="hLap">Tur 1/3</div><div id="hTime">0:00.0</div><div id="hBest"></div><div id="hTrack"></div></div></div>
+  <canvas id="mini" width="300" height="330"></canvas>
+  <div id="feed"></div>
+  <div id="hDrift"><i></i></div>
+  <div class="br"><div id="hDmg">Sapasağlam</div><div id="hSpdArc"><b id="hSpeed">0</b><span>km/sa</span></div></div>
+  <div class="bl"><div id="hCool"><i></i></div><div><span>Balçık</span><b id="hCoolT">Boşluk</b></div></div>
+  <div id="banner"></div><div id="tag"></div>
+  <div id="mash">Gaza bas bas bas! Parçalar daha çabuk toplansın</div>
+  <div id="help"><b>Oklar / WASD</b> sür <b>Dönerken fren</b> drift <b>Boşluk</b> balçık <b>H</b> korna <b>B</b> arkaya bak <b>R</b> yola dön</div>
 </section>
-
-<div id="touch" class="hidden">
-  <div class="tl"><button data-k="left" aria-label="Sola">◀</button><button data-k="right" aria-label="Sağa">▶</button></div>
-  <div class="tr"><button data-k="horn" class="sm">Korna</button><button data-k="down" class="sm">Fren</button><button data-k="fire" class="fire">Balçık</button></div>
-</div>
+<div id="touch" class="hidden"><div class="l"><button data-k="left" aria-label="Sola">◀</button><button data-k="right" aria-label="Sağa">▶</button></div><div class="r"><button data-k="horn" class="sm">Korna</button><button data-k="fire" class="sm">Balçık</button><button data-k="down" class="big">Fren<br>Drift</button></div></div>
 
 <section id="results" class="screen hidden">
-  <div class="card">
-    <h2>Yarış bitti!</h2>
-    <div id="podium"></div>
-    <ol id="table"></ol>
-    <h3>Ödüller</h3>
-    <div id="awards"></div>
-    <div class="actions">
-      <button id="bAgain" class="big primary">Tekrar yarış</button>
-      <button id="bMenu" class="link">Menüye dön</button>
-    </div>
-    <p id="resMsg" class="note"></p>
-  </div>
+  <div class="resL"><h2 id="resT">Yarış bitti</h2><ol id="table"></ol></div>
+  <div class="resR"><div id="awards"></div></div>
+  <div class="resB"><button id="bAgain" class="btn hot">Tekrar yarış</button><button id="bMenu" class="btn line">Menüye dön</button><p id="resMsg" class="msg"></p></div>
 </section>
 
-<div id="sound"><button id="bGfx">Grafik: yüksek</button><button id="bMusic">Müzik</button><button id="bSfx">Ses</button></div>
-<div id="toast"></div>
+<div id="opts"><button id="bGfx">Grafik</button><button id="bMusic">Müzik</button><button id="bSfx">Ses</button></div>
+<div id="trackLoad" class="hidden"><b>Pist hazırlanıyor</b></div><p id="osm">Harita verisi: © OpenStreetMap katkıcıları</p>
+<div id="toast" role="status"></div><div id="perf" class="hidden"></div>
 
-<script>
-addEventListener('error', e => { const l = document.getElementById('loading'); if (l && !l.classList.contains('hidden')) l.textContent = 'Bir hata oldu: ' + (e.message || 'bilinmiyor') + '. Sayfayı yenile.'; });
-</script>
-<script type="importmap">
-{ "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
-} }
-</script>
+<script>addEventListener('error',e=>{const l=document.getElementById('loading'),m=document.getElementById('loadmsg');if(l&&!l.classList.contains('hidden'))m.textContent='Bir hata oldu: '+(e.message||'bilinmiyor')+'. Sayfayı yenile.'});</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script type="module" src="js/boot.js?v=32"></script>
+<script type="module" src="js/boot.js?v=110"></script>
 </body>
 </html>

@@ -6,10 +6,10 @@ const Phys = (() => {
   const G = 196;                       // 1 g (px/s²)
   const L = 42, A = 23, B = 19;        // dingil mesafesi; ağırlık merkezinin ön ve arka aksa uzaklığı
   const K2 = 16 * 16;                  // dönme ataleti yarıçapının karesi
-  const VMAX = 450;                    // ~81 km/sa
-  const MU = 2.3;                      // yanal tutuş (g)
-  const TB = 13, TC = 1.42;            // lastik eğrisi: ~8 derecede tepe, sonra hafif düşüş
-  const ENG = 300, BRAKE = 430, VLOW = 55;
+  const VMAX = 465;                    // ~84 km/sa: daha diri tempo
+  const MU = 2.45;                     // yanal tutuş (g): virajda daha keyifli ve affedici
+  const TB = 12.5, TC = 1.4;           // lastik eğrisi: tepeye yumuşak çıkış, kontrollü kayma
+  const ENG = 335, BRAKE = 440, VLOW = 55;
   const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
   const tire = (alpha, D) => -D * Math.sin(TC * Math.atan(TB * alpha));
 
@@ -76,7 +76,7 @@ const Phys = (() => {
   // k: {x,y,a,vx,vy,w,steer}  inp: {gas,brake,steer(-1..1),drag}  mod: {grip,vmax}
   function step(k, inp, dt, mod) {
     const tgt = clamp(inp.steer || 0, -1, 1);
-    const rate = tgt === 0 ? 7.5 : (tgt * k.steer < 0 ? 11 : 4.6);
+    const rate = tgt === 0 ? 9.5 : (tgt * k.steer < 0 ? 13.5 : 5.4);
     k.steer += clamp(tgt - k.steer, -rate * dt, rate * dt);
     const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n;
     const grip = mod && mod.grip != null ? mod.grip : 1, vmax = mod && mod.vmax || VMAX;
@@ -93,12 +93,12 @@ const Phys = (() => {
     k.steer += clamp(tgt - k.steer, -5 * dt, 5 * dt);
     let v = Math.hypot(k.vx, k.vy), th = Math.atan2(k.vy, k.vx);
     const u = clamp(v / vmax, 0, 1.2), into = clamp(k.steer * d, 0, 1);
-    const alat = MU * G * grip * (inp.gas && !inp.brake ? 0.64 + 0.26 * into : 0.8 + 0.16 * into);
-    const wv = d * alat / Math.max(v, 150);
+    const alat = MU * G * grip * (inp.gas && !inp.brake ? 0.68 + 0.28 * into : 0.84 + 0.18 * into);
+    const wv = d * alat / Math.max(v, 140);
     th += wv * dt;
-    const ax = inp.brake ? -BRAKE * 0.55 : inp.gas ? ENG * (mod && mod.eng || 1) * (1 - u * u) - 110 : -(110 + 0.25 * v);
+    const ax = inp.brake ? -BRAKE * 0.5 : inp.gas ? ENG * (mod && mod.eng || 1) * (1 - u * u) - 85 : -(95 + 0.22 * v);
     v = Math.max(0, v + ax * dt);
-    const bt = d * (0.3 + 0.2 * into + (inp.gas ? 0 : 0.1));
+    const bt = d * (0.34 + 0.22 * into + (inp.gas ? 0 : 0.1));
     const b0 = angd(k.a, th - wv * dt), nb = b0 + (bt - b0) * Math.min(1, 6 * dt), na = th + nb;
     k.w = dt > 0 ? angd(na, k.a) / dt : 0; k.a = na;
     k.vx = Math.cos(th) * v; k.vy = Math.sin(th) * v;

@@ -1,35 +1,26 @@
-// Three.js'i ve parlama (bloom) efektini modül olarak yükler, sonra oyun dosyalarını sırayla çalıştırır.
+// Three.js'i ve Blender modellerini yükler, sonra oyun dosyalarını sırayla çalıştırır.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
+const VERSION = '110';                 // oyun dosyaları değişince artır (index.html'deki ?v= ile birlikte)
+const FILES = ['pist', 'fizik', 'audio', 'cizim', 'sehir', 'istanbul', 'kart', 'efekt', 'room', 'oyun', 'main'];
+const bar = document.getElementById('loadbar'), msg = document.getElementById('loadmsg');
 window.THREE = THREE;
-window.PP = { EffectComposer, RenderPass, UnrealBloomPass, OutputPass };
-
-const VERSION = '32';
-// Blender'da üretilen Tokyo modelleri (tools/tokyo_models.py). Yüklenemezse oyun onlarsız açılır.
-window.MODELS = {};
-const modelsReady = new Promise(done => {
-  const t = setTimeout(done, 8000);
-  new GLTFLoader().load('models/tokyo.glb?v=' + VERSION, g => { for (const ch of g.scene.children) window.MODELS[ch.name] = ch; clearTimeout(t); done(); }, undefined, () => { clearTimeout(t); done(); });
-});
-const FILES = ['audio', 'physics', 'track', 'scene3d', 'car3d', 'room', 'game', 'main'];
 try {
+  const L = new GLTFLoader(), done = { n: 0 }, tick = p => { done.n++; if (bar) bar.style.transform = `scaleX(${done.n / (FILES.length + 3)})`; return p; };
+  const [kart, sehir] = await Promise.all([L.loadAsync('models/kart.glb?v=' + VERSION).then(tick), L.loadAsync('models/sehir.glb?v=' + VERSION).then(tick),
+    Promise.race([Promise.all(['64px "Dela Gothic One"', '64px "Russo One"', '700 32px Rubik'].map(f => document.fonts.load(f, 'カート祭ラーメンÇĞİŞ'))), new Promise(r => setTimeout(r, 2500))]).then(tick, tick)]);
+  window.loadGLB = f => L.loadAsync('models/' + f + '?v=' + VERSION).then(g => g.scene); window.VERSION = VERSION;
+  window.GLB = { kart: kart.scene, sehir: sehir.scene };
   for (const f of FILES) {
-    if (f === 'scene3d') await modelsReady;
     await new Promise((ok, fail) => {
       const s = document.createElement('script');
-      s.src = 'js/' + f + '.js?v=' + VERSION;
-      s.onload = ok; s.onerror = () => fail(new Error(f + '.js yüklenemedi'));
+      s.src = 'js/' + f + '.js?v=' + VERSION; s.onload = ok; s.onerror = () => fail(new Error(f + '.js yüklenemedi'));
       document.head.appendChild(s);
     });
+    tick();
   }
 } catch (e) {
-  const el = document.getElementById('loading');
-  if (el) el.textContent = 'Oyun yüklenemedi: ' + e.message + '. Sayfayı yenile.';
+  if (msg) msg.textContent = 'Oyun yüklenemedi: ' + e.message + '. Sayfayı yenile.';
   throw e;
 }

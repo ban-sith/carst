@@ -53,8 +53,8 @@ const Game = (() => {
   const loc = (k, wx, wy) => { const c = Math.cos(k.a), s = Math.sin(k.a); return [wx * c + wy * s, -wx * s + wy * c]; };
   const v3 = (k, h) => new THREE.Vector3(k.x * S, (h == null ? k.h : h) * S, k.y * S);
   const volAt = (x, y) => me ? Math.max(0.15, 1 - Math.hypot(x - me.x, y - me.y) / 1500) : 1;
-  // Kart gövdesi: tampondan tampona 46, tekerlekten tekerleğe 29 piksel; merkezi kart noktasının 3 piksel önünde.
-  const KL = 23, KW = 14.5, KO = 3, KC = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+  // Kart gövdesi: 3D modelle birebir eşleşecek şekilde (ön tampon 1.325, arka tampon -1.03, arka lastik ±0.75)
+  const KL = 23.5, KW = 14.8, KO = 3, KC = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
   // İki kart dikdörtgeni kesişiyorsa { nx, ny: ikinciden birinciye ayırma yönü, ov: iç içe geçme, cx, cy: temas noktası } döner.
   function kartOverlap(ax, ay, aa, bx, by, ba) {
     const ca = Math.cos(aa), sa = Math.sin(aa), cb = Math.cos(ba), sb = Math.sin(ba);
@@ -68,6 +68,8 @@ const Game = (() => {
       if (ov <= 0) return null;
       if (ov < best) { best = ov; const sg = dist < 0 ? -1 : 1; nx = ux * sg; ny = uy * sg; }
     }
+    // çok küçük sayısal temasları (gözle görünmeyen) yok say
+    if (best < 0.35) return null;
     // temas noktası: birbirinin içine giren köşelerin ortası
     let sx = 0, sy = 0, cnt = 0;
     for (const [u, v] of KC) {
@@ -176,28 +178,47 @@ const Game = (() => {
     Fx.sparks(v3(k, 15), 14);
     Snd.play('crunch', volAt(k.x, k.y));
   }
-  // Sert kaza: kart komple dağılır, sürücü direksiyon elinde yerde kayar, sonra parçalar geri toplanır.
+  // Sert kaza: şiddetine göre süre ve saçılma değişir; sürücü darbe yönüne göre takla atar, sonra parçalar geri toplanır.
   function crash(k, o) {
     if (k.crashT > 0 || k.invT > 0) return;
     o = o || {};
+    const sp = Math.hypot(k.vx, k.vy);
+    const sev = clamp(o.sev || (o.up ? 1.2 : 0.75 + sp / 520), 0.75, 1.3);
     addDamage(k, 1, true, o.dir);
-    k.crashT = 1.6; k.drift = 0; k.driftQ = 0; k.driftTier = 0; k.boostT = 0; k.draftT = 0; k.draft = 0;
+    k.crashT = 1.15 + sev * 0.55; k.drift = 0; k.driftQ = 0; k.driftTier = 0; k.boostT = 0; k.draftT = 0; k.draft = 0;
     if (o.push) { k.vx += o.push[0]; k.vy += o.push[1]; } else { k.vx *= 0.62; k.vy *= 0.62; }
-    k.vh = o.up || (230 + Math.random() * 120); k.h = Math.max(k.h, 1);
-    k.w = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 5);
+    k.vh = o.up || (190 * sev + Math.random() * 110); k.h = Math.max(k.h, 1);
+    k.w = (o.dir && o.dir[1] ? Math.sign(o.dir[1]) : (Math.random() < 0.5 ? -1 : 1)) * (5 + Math.random() * 4.5) * sev;
     k.pitch = k.roll = 0; k.slip = 0; k.lean = 0;
     const cv = new THREE.Vector3(k.vx * S, 0, k.vy * S);
-    Cars.explode(k.car, cv); Cars.junk(k.car, cv, 7);
+    Cars.explode(k.car, cv, o.dir, 0.9 + sev * 0.35); Cars.junk(k.car, cv, Math.round(5 + sev * 3));
+    k.dizzyT = Math.max(k.dizzyT || 0, 3.2);
+    Fx.emit('slime', v3(k, 18), 10, { speed: 5.5, up: 2.2, g: 16, size: 0.36, grow: 0.2, life: 0.55, color: 0xe6202e });
     Fx.boom(v3(k, 15));
     Snd.play('crash');
-    if (k === me) { shake = 1; slowmo = 0.5; freeze = 0.07; impact(o.word || pick(ONO)); }
+    if (k === me) { shake = Math.max(shake, Math.min(1.1, 0.7 + sev * 0.3)); slowmo = 0.35 + sev * 0.18; freeze = 0.055; impact(o.word || pick(ONO)); City.setFx(0.85, 1.0); Snd.musicHit(1.0); }
   }
   function recover(k) {
-    const sp = Math.hypot(k.vx, k.vy);
+    const sp = Math.hypot(k.vx, k.vy) * 0.85, th = Math.atan2(k.vy, k.vx);
+    const blend = sp > 30 ? th + angd(k.a, th) * 0.65 : k.a;
     k.crashT = 0; k.invT = 1.5; k.w = 0; k.steer = 0; k.pitch = k.roll = 0;
-    k.vx = Math.cos(k.a) * sp; k.vy = Math.sin(k.a) * sp;
+    k.vx = Math.cos(blend) * sp; k.vy = Math.sin(blend) * sp;
     Cars.reassemble(k.car);
     Snd.play('whoosh', 0.5);
+  }
+  // R tuşu: sıkışınca veya ters dönünce en yakın pist merkezine temizce sıfırla
+  function resetKart() {
+    if (mode !== 'race' || phase !== 'race' || !me || me.done) return;
+    if ((me.resetCd || 0) > 0) return;
+    const k = me, nr = TR.nearest(k.x, k.y);
+    k.x = nr.x; k.y = nr.y; k.a = TR.ang[nr.i];
+    k.vx = k.vy = k.w = 0; k.h = k.vh = 0; k.pitch = k.roll = 0; k.steer = k.vis = 0;
+    k.drift = 0; k.driftQ = 0; k.driftTier = 0; k.boostT = 0; k.spinT = 0; k.draft = 0; k.draftT = 0;
+    k.crashT = 0; k.invT = 1.6; k.resetCd = 1.2; k.lastIdx = nr.i + nr.t;
+    camA.a = k.a;
+    Cars.reassemble(k.car);
+    Snd.play('whoosh', 0.6);
+    tag('SIFIRLANDI!');
   }
   function stepCrash(k, dt, live) {
     k.crashT -= dt;
@@ -224,13 +245,14 @@ const Game = (() => {
     k.boostT = tier > 1 ? 1.3 : 0.7;
     Snd.play('boost', tier > 1 ? 1 : 0.7);
     tag(tier > 1 ? 'SÜPER TURBO!' : 'TURBO!');
+    City.setFx(tier > 1 ? 0.9 : 0.55, tier > 1 ? 0.55 : 0.3);
     const c = Math.cos(k.a), s = Math.sin(k.a);
     Fx.emit('fire', P3(k.x - c * 22, k.y - s * 22, 9), tier > 1 ? 14 : 8, { speed: 2.5, up: 0.6, size: 0.7, life: 0.4, vx: -c * 6, vz: -s * 6 });
   }
   // ışıklar sönerken: son anda gaza basan roket gibi kalkar, erkenden basılı tutan patinaj yapar
   function launch() {
     const k = me; if (!k || k.gasAt == null || (touchMode && !k.cdTouched)) return;
-    if (k.gasAt >= -0.55) { k.boostT = 1.3; tag('ROKET KALKIŞ!'); Snd.play('boost', 1); }
+    if (k.gasAt >= -0.55) { k.boostT = 1.3; tag('ROKET KALKIŞ!'); Snd.play('boost', 1); City.setFx(0.85, 0.5); }
     else { k.spinT = 1.0; tag('PATİNAJ!'); }
   }
 
@@ -239,7 +261,7 @@ const Game = (() => {
     const k = me; if (!k) return;
     const live = phase === 'race', T = Math.max(0, raceT);
     k.cool = Math.max(0, k.cool - dt); k.slowT = Math.max(0, k.slowT - dt);
-    k.invT = Math.max(0, k.invT - dt); k.bumpCd -= dt; k.wallCd -= dt; k.rearCd -= dt; k.hornT -= dt; k.driftCd -= dt; k.kickCd -= dt;
+    k.invT = Math.max(0, k.invT - dt); k.bumpCd -= dt; k.wallCd -= dt; k.rearCd -= dt; k.hornT -= dt; k.driftCd -= dt; k.kickCd -= dt; k.resetCd = Math.max(0, (k.resetCd || 0) - dt); k.dizzyT = Math.max(0, (k.dizzyT || 0) - dt);
     k.boostT = Math.max(0, k.boostT - dt); k.spinT = Math.max(0, k.spinT - dt);
     if (k.crashT > 0) { stepCrash(k, dt, live); return; }
 
@@ -267,8 +289,8 @@ const Game = (() => {
     } else if (air) {
       Phys.air(k, dt); k.slip = 0; k.lean *= Math.exp(-6 * dt);
     } else {
-      // virajda frene dokununca arka atılır
-      if (!k.drift && drive && brake && steerKey && k.driftCd <= 0 && k.vx * Math.cos(k.a) + k.vy * Math.sin(k.a) > 175) {
+      // virajda geri/fren tuşuna dokununca arka atılır
+      if (!k.drift && drive && brake && steerKey && k.driftCd <= 0 && k.vx * Math.cos(k.a) + k.vy * Math.sin(k.a) > 165) {
         k.drift = steerKey; k.driftT = 0; k.driftQ = 0; k.driftTier = 0; k.driftOff = 0;
       }
       let out;
@@ -300,7 +322,12 @@ const Game = (() => {
         k.h = 0; k.vh = 0; k.pitch = 0; k.roll = 0;
         Snd.play('land'); Fx.sparks(v3(k, 3), 14); shake = Math.max(shake, 0.4);
       }
-    } else { k.pitch *= Math.exp(-9 * dt); k.roll *= Math.exp(-9 * dt); }
+    } else {
+      // gazda burun hafif kalkar, sert frende dalar: keyifli süspansiyon hissi
+      const targetPitch = live && !k.done ? (brake ? -0.048 : gas && fwd > 20 ? 0.03 * (1 + boost * 0.7) : 0) : 0;
+      k.pitch += (targetPitch - k.pitch) * Math.min(1, dt * 8);
+      k.roll *= Math.exp(-9 * dt);
+    }
 
     // pervaneler: kanada değen paramparça olur
     if (live && !k.done && k.h < 40) {
@@ -315,45 +342,61 @@ const Game = (() => {
         }
       }
     }
-    if (k.crashT <= 0) wall(k, live);
+    if (k.crashT <= 0) wall(k, live, dt);
 
     // diğer kartlarla çarpışma: kartlar gerçek boyutlarında birer dikdörtgen, tamponlar ve yan kasalar gerçekten değer
-    if (!k.done && k.invT <= 0 && k.crashT <= 0) for (const r of remotes.values()) {
-      if (r.flags & (2 | 4 | 64)) continue;
-      if (Math.abs(r.h - k.h) > 30) continue;
-      const hit = kartOverlap(k.x, k.y, k.a, r.x, r.y, r.a);
-      if (!hit) continue;
-      const nx = hit.nx, ny = hit.ny, dx = k.x - r.x, dy = k.y - r.y, dd = Math.hypot(dx, dy) || 1;
-      k.x += nx * hit.ov * 0.55; k.y += ny * hit.ov * 0.55;
-      const rel = (k.vx - r.vx) * nx + (k.vy - r.vy) * ny;
-      if (rel < 0) {
-        // kim kime vurdu? Vuran hızının çoğunu korur, vurulan temas yönünde itilir: birbirinizi pervaneye itebilirsiniz
-        const mine = -(k.vx * nx + k.vy * ny), theirs = r.vx * nx + r.vy * ny, kf = theirs > mine ? 1.4 : 0.5;
-        const jx = -nx * rel * kf, jy = -ny * rel * kf;
-        k.vx += jx; k.vy += jy;
-        // darbe merkezden uzaksa kartı döndürür: arka köşeden dürtülen kart spin atar
-        if (!k.drift) k.w += clamp(((hit.cx - k.x) * jy - (hit.cy - k.y) * jx) / 259 * 0.3, -2.4, 2.4);
-      } else if (rel < 25) { k.vx += nx * 12; k.vy += ny * 12; }      // yapışık kalmasınlar diye hafif ayırma
-      // yan yana sürtünme: temas eden kartlar birbirinin hızına doğru çekilir
-      const tx = -ny, ty = nx, slide = (k.vx - r.vx) * tx + (k.vy - r.vy) * ty, drag = clamp(slide, -1, 1) * Math.min(Math.abs(slide), 260 * dt);
-      k.vx -= tx * drag * 0.5; k.vy -= ty * drag * 0.5;
-      if (k.bumpCd <= 0) {
-        k.bumpCd = 0.5;
-        const cp = P3(hit.cx, hit.cy, 9);
-        Fx.sparks(cp, 10);
-        // arkadan daldım mı?
-        const fx = Math.cos(k.a), fy = Math.sin(k.a);
-        if (k.rearCd <= 0 && (-dx * fx - dy * fy) / dd > 0.7 && fx * Math.cos(r.a) + fy * Math.sin(r.a) > 0.5 && -rel > 90) {
-          k.rearCd = 2.5;
-          Room.send({ t: 'fx', k: 'rear', v: r.id + '|' + ((Math.random() * TAUNTS.length) | 0) });
+    if (!k.done && k.invT <= 0 && k.crashT <= 0) {
+      let pushed = false;
+      for (const r of remotes.values()) {
+        if (r.flags & (2 | 4 | 64)) continue;
+        if (Math.abs(r.h - k.h) > 26) continue;
+        const hit = kartOverlap(k.x, k.y, k.a, r.x, r.y, r.a);
+        if (!hit) continue;
+        pushed = true;
+        const nx = hit.nx, ny = hit.ny, dx = k.x - r.x, dy = k.y - r.y, dd = Math.hypot(dx, dy) || 1;
+        // Kendi ekranımda arabalar asla iç içe geçmesin: çakışmanın tamamına yakınını hemen ayır
+        const sep = Math.min(hit.ov * 0.96, 36);
+        k.x += nx * sep; k.y += ny * sep;
+        const rel = (k.vx - r.vx) * nx + (k.vy - r.vy) * ny;
+        if (rel < 0) {
+          // kim kime vurdu? Vuran hızının çoğunu korur, vurulan temas yönünde tokça itilir
+          const mine = -(k.vx * nx + k.vy * ny), theirs = r.vx * nx + r.vy * ny, kf = theirs > mine ? 1.48 : 0.6;
+          const jx = -nx * rel * kf, jy = -ny * rel * kf;
+          k.vx += jx; k.vy += jy;
+          // darbe merkezden uzaksa kartı döndürür: arka köşeden dürtülen kart spin atar
+          if (!k.drift) k.w += clamp(((hit.cx - k.x) * jy - (hit.cy - k.y) * jx) / 259 * 0.34, -2.6, 2.6);
+        } else if (rel < 30) { k.vx += nx * 18; k.vy += ny * 18; }      // yapışık kalmasınlar diye net ayırma
+        // yan yana sürtünme: temas eden kartlar birbirinin hızına doğru çekilir
+        const tx = -ny, ty = nx, slide = (k.vx - r.vx) * tx + (k.vy - r.vy) * ty, drag = clamp(slide, -1, 1) * Math.min(Math.abs(slide), 220 * dt);
+        k.vx -= tx * drag * 0.45; k.vy -= ty * drag * 0.45;
+        if (k.bumpCd <= 0) {
+          k.bumpCd = 0.42;
+          const cp = P3(hit.cx, hit.cy, 9), imp = -rel;
+          Fx.sparks(cp, imp > 150 ? 18 : 10);
+          // arkadan daldım mı?
+          const fx = Math.cos(k.a), fy = Math.sin(k.a);
+          if (k.rearCd <= 0 && (-dx * fx - dy * fy) / dd > 0.7 && fx * Math.cos(r.a) + fy * Math.sin(r.a) > 0.5 && imp > 90) {
+            k.rearCd = 2.5;
+            Room.send({ t: 'fx', k: 'rear', v: r.id + '|' + ((Math.random() * TAUNTS.length) | 0) });
+          }
+          // karşıdakinin boyası temas yerinde kalır; sert vuruşta çizik de olur
+          if (imp > 35) { scarMe(k, hit.cx, hit.cy, 0, r.profile.color); if (imp > 140) scarMe(k, hit.cx, hit.cy, 1); }
+          if (imp > 330) { crash(k, { dir: loc(k, -nx, -ny) }); break; }
+          if (imp > 175) {
+            addDamage(k, 1, false, loc(k, -nx, -ny));
+            k.vh = Math.max(k.vh, 85); k.dizzyT = Math.max(k.dizzyT || 0, 1.8);
+            Cars.jolt(k.car, 1); Cars.jolt(r.car, 0.8);
+            cp.y += 2; Fx.ono(cp, 'ÇAT!');
+            shake = Math.max(shake, 0.62); freeze = Math.max(freeze, 0.032); City.setFx(0.35, 0.65); Snd.musicHit(0.75);
+          } else if (imp > 55) {
+            Cars.jolt(k.car, 0.6); Cars.jolt(r.car, 0.45); Snd.musicHit(0.35);
+            if (Cars.dent(k.car, loc(k, -nx, -ny))) { Snd.play('crunch', 0.6); cp.y += 2; Fx.ono(cp, pick(DENT_ONO)); shake = Math.max(shake, 0.36); }
+            else { Snd.play('thud', Math.min(0.95, 0.35 + imp / 240)); shake = Math.max(shake, 0.25); }
+          } else { Cars.jolt(k.car, 0.3); Snd.play('thud', 0.3); shake = Math.max(shake, 0.14); }
         }
-        // karşıdakinin boyası temas yerinde kalır; sert vuruşta çizik de olur
-        if (-rel > 35) { scarMe(k, hit.cx, hit.cy, 0, r.profile.color); if (-rel > 150) scarMe(k, hit.cx, hit.cy, 1); }
-        if (-rel > 330) { crash(k, { dir: loc(k, -nx, -ny) }); break; }
-        if (-rel > 180) { addDamage(k, 1, false, loc(k, -nx, -ny)); cp.y += 2; Fx.ono(cp, 'ÇAT!'); shake = Math.max(shake, 0.5); }
-        else if (-rel > 55 && Cars.dent(k.car, loc(k, -nx, -ny))) { Snd.play('crunch', 0.55); cp.y += 2; Fx.ono(cp, pick(DENT_ONO)); shake = Math.max(shake, 0.3); }
-        else Snd.play('thud', Math.min(0.9, 0.25 + Math.abs(rel) / 260));
       }
+      // kart itişmesi seni bariyerin içine itmesin
+      if (pushed && k.crashT <= 0) wall(k, false, dt);
     }
 
     // rüzgar gölgesi: birinin tam arkasında gidince hava seni çeker
@@ -363,7 +406,7 @@ const Game = (() => {
       const dx = r.x - k.x, dy = r.y - k.y, along = dx * c + dy * s, lat = -dx * s + dy * c;
       if (along > 34 && along < 300 && Math.abs(lat) < 30 + along * 0.07 && r.vx * c + r.vy * s > 180) { behind = true; break; }
     }
-    k.draftT = behind ? Math.min(1.5, k.draftT + dt) : Math.max(0, k.draftT - dt * 2.5);
+    k.draftT = behind ? Math.min(1.5, k.draftT + dt) : Math.max(0, k.draftT - dt * 1.4);
     k.draft = clamp((k.draftT - 0.35) / 0.7, 0, 1);
     if (k.draft >= 1 && !k.draftOn) { k.draftOn = true; tag('RÜZGAR GÖLGESİ!'); Snd.play('whoosh', 0.5); } else if (k.draft < 0.15) k.draftOn = false;
 
@@ -389,7 +432,7 @@ const Game = (() => {
     if (live && k.rank < prevRank && T > 2) tag('GEÇTİN!');
     prevRank = k.rank;
   }
-  function wall(k, live) {
+  function wall(k, live, dt) {
     const nr = TR.nearest(k.x, k.y), lim = HW - 16 + TR.extAt(nr.i, k.x, k.y);
     if (nr.d <= lim) return;
     const nx = (k.x - nr.x) / nr.d, ny = (k.y - nr.y) / nr.d;
@@ -413,8 +456,8 @@ const Game = (() => {
       if (vn > 170) { addDamage(k, 1, false, loc(k, nx, ny)); cp.y += 2; Fx.ono(cp, 'ÇAT!'); } else if (vn > 120 && Cars.dent(k.car, loc(k, nx, ny))) Snd.play('crunch', 0.5); else Snd.play('thud', 0.7);
       Fx.sparks(cp, 12); shake = Math.max(shake, Math.min(0.7, vn / 450));
     } else if (Math.abs(tan) > 160) {
-      // sürtünerek gitmek yavaşlatır
-      const fr = Math.exp(-2.2 * (1 / 60)); k.vx *= fr; k.vy *= fr;
+      // sürtünerek gitmek yavaşlatır (kare hızından bağımsız)
+      const fr = Math.exp(-2.0 * (dt || 1 / 60)); k.vx *= fr; k.vy *= fr;
       Fx.sparks(cp, 1);
       k.scr = (k.scr || 0) - 1;
       if (k.scr <= 0) { k.scr = 7; Snd.play('scrape', 0.6); }
@@ -467,7 +510,7 @@ const Game = (() => {
         for (const sd of [-1, 1]) {
           const wx = k.x - c * 12.4 - s * sd * 12, wy = k.y - s * 12.4 + c * sd * 12;
           Skids.add(wx * S, wy * S, yaw);
-          if (k.puff && sd === (k.puffSide = -(k.puffSide || 1))) Fx.emit('tire', P3(wx, wy, 4), 1, { speed: 0.8, up: 0.5, size: 0.55, grow: 2.2, life: 0.55 });
+          if (k.puff && sd === (k.puffSide = -(k.puffSide || 1))) Fx.emit('tire', P3(wx, wy, 4), 1, { speed: 0.8, up: 0.5, size: 0.55, grow: 2.2, life: 0.55, color: tier > 1 ? 0xff9be6 : tier === 1 ? 0x9be2ff : undefined });
         }
       }
     }
@@ -492,6 +535,17 @@ const Game = (() => {
       k.smokeT = k.dmg >= 9 ? 0.07 : 0.16;
       Fx.emit('smoke', P3(k.x - c * 6 - s * 7, k.y - s * 6 + c * 7, k.h + 14), 1, { speed: 0.6, up: 1.8, size: 0.5, grow: 2.2, life: 0.9 });
       if (k.dmg >= 9) Fx.emit('fire', P3(k.x - c * 6 - s * 7, k.y - s * 6 + c * 7, k.h + 12), 1, { speed: 0.5, up: 1.4, size: 0.5, life: 0.35 });
+    }
+    // eksik tekerlekle giden kartın o köşesi yere sürtüp kıvılcım saçar
+    if (!crashing && k.h <= 1 && sp > 70 && k.car && k.car.detached) {
+      k.rimT = (k.rimT || 0) - dt;
+      if (k.rimT <= 0) {
+        k.rimT = 0.055;
+        const det = k.car.detached;
+        for (const [wk, lx, lz] of [['wFL', 16.4, -11.2], ['wFR', 16.4, 11.2], ['wRL', -12.4, -12], ['wRR', -12.4, 12]]) {
+          if (det[wk]) Fx.emit('spark', P3(k.x + c * lx - s * lz, k.y + s * lx + c * lz, 2.5), 1, { speed: 3.5, up: 1.4, g: 16, size: 0.32, grow: -0.6, life: 0.3 });
+        }
+      }
     }
     if (crashing || k.h > 1) return;
     // ıslak yol: arka tekerler hızla ince su serpintisi kaldırır; kumda ve çimde toz
@@ -521,7 +575,7 @@ const Game = (() => {
     for (const r of remotes.values()) {
       r.hornT -= dt;
       if (!r.recv) continue;
-      const age = Math.min(0.25, (now - r.recv) / 1000);
+      const age = Math.min(0.12, (now - r.recv) / 1000);
       const px = r.tx + r.vx * age, py = r.ty + r.vy * age, dx = px - r.x, dy = py - r.y;
       const f = Math.min(1, dt * 12);
       if (dx * dx + dy * dy > 300 * 300) { r.x = px; r.y = py; } else { r.x += dx * f; r.y += dy * f; }
@@ -674,28 +728,35 @@ const Game = (() => {
   }
   function cameraRace(dt) {
     const k = me, sp = Math.hypot(k.vx, k.vy), sp01 = Math.min(1.15, sp / MAXS), crashing = k.crashT > 0;
+    const lookBack = !!(keys.rear || tkeys.rear) && !crashing;
     const fwd = k.vx * Math.cos(k.a) + k.vy * Math.sin(k.a);
     let ta = k.a;
     // kamera hız yönüne de bakar: kart kayınca burnunun içeri döndüğü görünür
     if (crashing) ta = sp > 50 ? Math.atan2(k.vy, k.vx) : camA.a;
     else if (sp > 60 && fwd > 0) ta = k.a + angd(Math.atan2(k.vy, k.vx), k.a) * 0.6;
     camA.a += angd(ta, camA.a) * Math.min(1, dt * (crashing ? 2.5 : 6.5));
-    const fx = Math.cos(camA.a), fz = Math.sin(camA.a), e = Math.min(1, dt * 4);
+    const viewA = lookBack ? k.a + Math.PI : camA.a;
+    const fx = Math.cos(viewA), fz = Math.sin(viewA), e = Math.min(1, dt * 4);
     camDist += ((crashing ? 8.5 : 5.2 + sp01 * 1.5) - camDist) * e;
     camH += ((crashing ? 3.3 : 1.95 + sp01 * 0.3) - camH) * e;
     camY += (Math.min(k.h, 200) * S * 0.7 - camY) * Math.min(1, dt * 8);
-    const px = k.x * S, pz = k.y * S, side = clamp(k.lean, -2.5, 2.5) * 0.2;
+    const px = k.x * S, pz = k.y * S, side = lookBack ? 0 : clamp(k.lean, -2.5, 2.5) * 0.2;
     camPos.set(px - fx * camDist + fz * side, camY + camH, pz - fz * camDist - fx * side);
     keepOnTrack(camPos);
     camera.position.copy(camPos);
     if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake * 0.5; camera.position.y += (Math.random() - 0.5) * shake * 0.5; shake = Math.max(0, shake - dt * 2.2); }
+    else if (!crashing && sp01 > 0.78) { const r = (sp01 - 0.78) * 0.14 + (k.boostT > 0 ? 0.04 : 0); camera.position.x += (Math.random() - 0.5) * r; camera.position.y += (Math.random() - 0.5) * r; }
     look.set(px + fx * 2.6, camY + 0.8, pz + fz * 2.6);
     camera.lookAt(look);
-    camera.rotateZ(clamp(k.lean, -2.5, 2.5) * 0.012);
-    const fov = 60 + sp01 * 18 + (k.boostT > 0 ? 7 : 0);
+    if (!lookBack) camera.rotateZ(clamp(k.lean, -2.5, 2.5) * 0.012);
+    const fov = 60 + sp01 * 18 + (k.boostT > 0 ? 9 : 0);
     if (Math.abs(camera.fov - fov) > 0.1) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
     const lo = crashing ? 0 : Math.max(clamp((sp01 - 0.72) / 0.28, 0, 1) * 0.42, k.draft * 0.5, k.boostT > 0 ? 0.6 : 0);
     if (Math.abs(lo - linesOp) > 0.02) { linesOp = lo; $('lines').style.opacity = lo.toFixed(2); }
+    if (!crashing) {
+      const blur = k.boostT > 0 ? 0.62 : Math.max(0, (sp01 - 0.88) / 0.22 * 0.35);
+      if (blur > 0.01) City.setFx(blur, null);
+    }
   }
   function cameraAttract(dt) {
     const P = demos[0].car.root.position, t = attractT * 0.15;
@@ -716,14 +777,14 @@ const Game = (() => {
     c.setTransform(MM.s, 0, 0, MM.s, MM.ox, MM.oy);
     c.lineJoin = 'round';
     c.beginPath(); for (let i = 0; i <= TR.n; i += 4) c.lineTo(TR.x[i % TR.n], TR.y[i % TR.n]); c.closePath();
-    c.strokeStyle = '#ff2e88'; c.lineWidth = 2 * HW + 40; c.globalAlpha = 0.35; c.stroke(); c.globalAlpha = 1;
-    c.strokeStyle = '#4a4f8a'; c.lineWidth = 2 * HW; c.stroke();
-    c.fillStyle = '#fff'; c.fillRect(TR.x[0] - 20, TR.y[0] - HW, 40, 2 * HW);
-    c.fillStyle = '#ff9f1c'; for (const f of World.fans) { c.beginPath(); c.arc(f.x, f.y, 55, 0, 7); c.fill(); }
+    c.strokeStyle = '#c94330'; c.lineWidth = 2 * HW + 52; c.globalAlpha = 0.45; c.stroke(); c.globalAlpha = 1;
+    c.strokeStyle = '#4e5d58'; c.lineWidth = 2 * HW; c.stroke();
+    c.fillStyle = '#fbf4e2'; c.fillRect(TR.x[0] - 20, TR.y[0] - HW, 40, 2 * HW);
+    c.fillStyle = '#e86a24'; for (const f of World.fans) { c.beginPath(); c.arc(f.x, f.y, 55, 0, 7); c.fill(); }
     for (const k of remotes.values()) { c.fillStyle = k.profile.color; c.beginPath(); c.arc(k.x, k.y, 90, 0, 7); c.fill(); }
     if (me) {
-      c.fillStyle = '#fff'; c.beginPath(); c.arc(me.x, me.y, 150, 0, 7); c.fill();
-      c.fillStyle = me.profile.color; c.beginPath(); c.arc(me.x, me.y, 112, 0, 7); c.fill();
+      c.fillStyle = '#241e1a'; c.beginPath(); c.arc(me.x, me.y, 165, 0, 7); c.fill();
+      c.fillStyle = me.profile.color; c.beginPath(); c.arc(me.x, me.y, 118, 0, 7); c.fill();
     }
   }
   const fmt = t => { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); };
@@ -763,6 +824,8 @@ const Game = (() => {
       if (k.drift) sq = Math.max(sq, 0.5); else if (k.spinT > 0) sq = Math.max(sq, 0.6);
     }
     Snd.squeal(sq);
+    // müziği hıza, drifte ve turboya göre canlı şekillendir
+    Snd.musicDyn(clamp(sp / MAXS, 0, 1.15), k.boostT > 0, !!k.drift);
     // kerb tırtıkları
     if (k.edge && ground && !crashing && sp > 90) {
       k.rumbleT -= dt;
@@ -815,7 +878,8 @@ const Game = (() => {
       if (me && now - lastSend > 50) { lastSend = now; sendState(); }
       if (Room.isHost) Room.hostTick(now);
       if (me) {
-        Cars.pose(me.car, { x: me.x, y: me.y, a: me.a, h: me.h, pitch: me.pitch, roll: me.roll, speed: me.vx * Math.cos(me.a) + me.vy * Math.sin(me.a), steer: me.vis, lean: me.lean, kerb: me.kerb, slimed: me.slowT > 0, fire: false, alpha: me.invT > 0 ? 0 : 1, dt: ldt, showLabel: false, gs: Math.hypot(me.vx, me.vy), settle: me.crashT > 0 && me.crashT < 0.4 });
+        Cars.pose(me.car, { x: me.x, y: me.y, a: me.a, h: me.h, pitch: me.pitch, roll: me.roll, speed: me.vx * Math.cos(me.a) + me.vy * Math.sin(me.a), steer: me.vis, lean: me.lean, kerb: me.kerb, slimed: me.slowT > 0, dizzy: me.dizzyT || 0, fire: false, alpha: me.invT > 0 ? 0 : 1, dt: ldt, showLabel: false, gs: Math.hypot(me.vx, me.vy), settle: me.crashT > 0 && me.crashT < 0.4, gas: me.gas, brake: me.brake });
+        City.setHeadlight(me.x, me.y, me.a, me.h);
         cameraRace(dt);
         sounds(dt);
       }
@@ -836,6 +900,7 @@ const Game = (() => {
         d.steer += (turn - d.steer) * Math.min(1, dt * 6);
         Cars.pose(d.car, { x, y, a, h: 0, pitch: 0, roll: 0, speed: 300, steer: d.steer, lean: d.steer * 1.6, slimed: false, fire: false, alpha: 1, dt, showLabel: true });
         if (j === 0) {
+          City.setHeadlight(x, y, a, 0);
           d.fx = d.fx || { h: 0, vx: 0, vy: 0, dmg: 5, flags: 0, crashT: 0, smokeT: 0, skidT: 0 };
           Object.assign(d.fx, { x, y, a });
           kartFx(d.fx, dt, false);
@@ -851,12 +916,13 @@ const Game = (() => {
   requestAnimationFrame(frame);
 
   // ---------- Klavye / dokunmatik ----------
-  const KEYMAP = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'fire', KeyH: 'horn' };
+  const KEYMAP = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'fire', KeyH: 'horn', KeyR: 'reset', KeyB: 'rear', KeyC: 'rear', ShiftLeft: 'rear', ShiftRight: 'rear' };
   addEventListener('keydown', e => {
     if (e.target && e.target.tagName === 'INPUT') return;
     const k = KEYMAP[e.code]; if (!k) return;
     if (mode === 'race') { e.preventDefault(); touchMode = false; }
     if (k === 'horn') { if (!e.repeat) horn(); return; }
+    if (k === 'reset') { if (!e.repeat) resetKart(); return; }
     keys[k] = true;
   });
   addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) keys[k] = false; });
